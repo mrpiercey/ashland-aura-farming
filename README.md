@@ -18,13 +18,19 @@ in a browser. Works with a keyboard or a touch screen.
 | Run | Hold Shift |
 | Sound on/off | M or the music-note button |
 
+A yellow arrow points toward the next task (students can still go anywhere). A clock
+runs until they tell Mrs. Walker; then they enter 3 initials and their time goes on the
+leaderboard, which is also on the title screen. Blocked initials are listed in `BLOCKED`
+in `js/aura-main.js` and again in the Firestore rules (kept in the whereswaldo repo,
+because both games share the `ashlandthegame` Firebase project).
+
 Progress saves in the browser, so a student can close the tab and keep going later.
 
 ## What the class asked for, and where it is
 
 | Idea | In the game |
 |---|---|
-| Collect Aura | The AURA METER on the right. Fill it to 1000. |
+| Collect Aura | The AURA METER on the right. It is full at 600 aura; the whole game holds about 1200, so nobody has to finish everything. |
 | Steal the Pickle from an Elf | Dill the Elf has the Golden Pickle in the gym (lower floor). |
 | Cartwheel battle, then snowball battle | Beat Twirl at cartwheels, then Dill's Snowball Squad. |
 | Volcano | Mount Cocoa, a hot cocoa volcano, out the front doors. |

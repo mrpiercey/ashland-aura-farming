@@ -5,6 +5,8 @@ var G = window.G = window.G || {};
   var held = { up: false, down: false, left: false, right: false, run: false, action: false };
   var actionPressed = false;   // edge-triggered
   var dirPressed = { up: false, down: false, left: false, right: false };
+  var textMode = false;        // typing initials: letter keys are letters, not WASD
+  var typed = [];
 
   var KEYMAP = {
     ArrowUp: 'up', KeyW: 'up',
@@ -26,10 +28,15 @@ var G = window.G = window.G || {};
       if (KEYMAP[e.code] || ACTION[e.code]) e.preventDefault();
       return;
     }
+    if (textMode) {
+      var lm = /^Key([A-Z])$/.exec(e.code);
+      if (lm) { typed.push(lm[1]); e.preventDefault(); return; }
+      if (e.code === 'Backspace') { typed.push('<'); e.preventDefault(); return; }
+    }
     var d = KEYMAP[e.code];
     if (d) { press(d); e.preventDefault(); }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyX') held.run = true;
-    if (e.code === 'KeyM' && G.Audio) G.Audio.toggleMute();
+    if (e.code === 'KeyM' && G.Audio && !textMode) G.Audio.toggleMute();
     if (ACTION[e.code]) {
       actionPressed = true;
       held.action = true;
@@ -171,6 +178,8 @@ var G = window.G = window.G || {};
       });
       return out;
     },
+    setTextMode: function (on) { textMode = !!on; typed = []; },
+    consumeTyped: function () { var t = typed; typed = []; return t; },
     clearEdges: function () {
       actionPressed = false;
       dirPressed.up = dirPressed.down = dirPressed.left = dirPressed.right = false;

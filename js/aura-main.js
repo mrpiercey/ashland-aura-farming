@@ -9,7 +9,9 @@ var G = window.G = window.G || {};
   var SW = 320, SH = 240;      // the play area
   var SIDE_W = 112;            // the AURA panel on the right
   var TS = 16;
-  var MAX_AURA = 1000;
+  // Everything in the game adds up to about 1200 aura, so a student can reach
+  // MAXIMUM with about half of it. Nobody has to finish every challenge.
+  var MAX_AURA = 600;
   var SAVE_KEY = 'ashland-aura-farming-save-v1';
   var A = G.Art, text = G.Games.text, panel = G.Games.panel, font = G.Games.font;
 
@@ -36,7 +38,61 @@ var G = window.G = window.G || {};
   var volcanoArt = null;
   var blobs = [];              // cocoa and marshmallows flying out of the volcano
   var titleSel = 0, charSel = 0, hintIdx = 0;
-  var endT = 0;
+  var endT = 0, endPhase = 'show';
+  var initials = ['A', 'A', 'A'], initCur = 0, initMsg = '', initMsgT = 0;
+
+  // ---- the leaderboard (fastest times, shared by everybody) --------------
+  var LB_URL = 'https://firestore.googleapis.com/v1/projects/ashlandthegame/databases/(default)/documents';
+  var LB_KEY = 'AIzaSyBVdZf1v3oKmXeI9W7aJHDpXZ7q0D5mMJA';
+  // initials nobody is allowed to enter (the same list is in the database rules)
+  var BLOCKED = ['ASS', 'AZZ', 'ASZ', 'FUK', 'FUC', 'FCK', 'FUQ', 'FUX', 'FKU', 'FUU', 'FAG', 'FAP', 'SEX', 'SXY', 'XXX',
+    'KKK', 'CUM', 'KUM', 'JIZ', 'TIT', 'TTS', 'NIG', 'NGR', 'NGA', 'DIK', 'DIC', 'DCK', 'DIX', 'COK', 'COC', 'KOK', 'PUS',
+    'VAG', 'PNS', 'PEN', 'BUT', 'BUM', 'POO', 'PEE', 'PIS', 'PSS', 'SUK', 'SUC', 'SUX', 'NAZ', 'KYS', 'DIE', 'KIL', 'STD',
+    'WTF', 'FML', 'FFS', 'POS', 'SOB', 'HOE', 'HOR', 'THC', 'LSD', 'DAM', 'DMN', 'HEL', 'CRP', 'BCH', 'SHT', 'SHI', 'TWT',
+    'CNT', 'CUN', 'PRN', 'WNK', 'SLT', 'BJS', 'DTF', 'GAY', 'LEZ', 'HOM', 'JEW', 'FAT', 'UGY', 'DUM', 'IDI', 'LSR'];
+  var board = { list: [], status: 'loading', mine: null };
+  function fmtTime(secs) {
+    secs = Math.max(0, Math.floor(secs));
+    var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function localBoard() {
+    try { return JSON.parse(localStorage.getItem('aura-board') || '[]'); } catch (e) { return []; }
+  }
+  function loadBoard() {
+    board.status = 'loading';
+    if (!window.fetch) { board.list = localBoard(); board.status = 'offline'; return; }
+    fetch(LB_URL + '/aura/main:runQuery?key=' + LB_KEY, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'top' }], orderBy: [{ field: { fieldPath: 'secs' }, direction: 'ASCENDING' }], limit: 100 } })
+    }).then(function (r) {
+      if (!r.ok) throw new Error('board ' + r.status);
+      return r.json();
+    }).then(function (rows) {
+      board.list = rows.filter(function (x) { return x.document; }).map(function (x) {
+        return { initials: x.document.fields.initials.stringValue, secs: Number(x.document.fields.secs.integerValue) };
+      }).filter(function (x) { return BLOCKED.indexOf(x.initials) < 0; });
+      board.status = 'ok';
+    }).catch(function () {
+      // no internet (or the school filter said no): show this computer's own times
+      board.list = localBoard();
+      board.status = 'offline';
+    });
+  }
+  function submitScore(ini, secs) {
+    var mine = { initials: ini, secs: secs };
+    board.mine = mine;
+    var loc = localBoard();
+    loc.push(mine);
+    loc.sort(function (a, b) { return a.secs - b.secs; });
+    try { localStorage.setItem('aura-board', JSON.stringify(loc.slice(0, 50))); } catch (e) {}
+    if (!window.fetch) { loadBoard(); return; }
+    board.status = 'loading';
+    fetch(LB_URL + '/aura/main/top?key=' + LB_KEY, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { initials: { stringValue: ini }, secs: { integerValue: String(secs) } } })
+    }).catch(function () {}).then(loadBoard);
+  }
 
   var CHARS = [
     { style: 0, skin: 1, hairColor: 1, outfit: 0 },
@@ -57,7 +113,7 @@ var G = window.G = window.G || {};
   function newSave() {
     return {
       seed: Math.floor(Math.random() * 1e9), chr: 0, aura: 0, flags: {}, found: {},
-      power: 1, warmth: 3, oops: 0
+      power: 1, warmth: 3, oops: 0, time: 0
     };
   }
   function save() {
@@ -88,6 +144,8 @@ var G = window.G = window.G || {};
     fit();
     window.addEventListener('resize', fit);
     titleSel = 0;
+    loadBoard();
+    window.addEventListener('beforeunload', function () { if (S) save(); });
     requestAnimationFrame(loop);
   }
 
@@ -104,6 +162,8 @@ var G = window.G = window.G || {};
 
   function startGame(s) {
     S = s;
+    if (typeof S.time !== 'number') S.time = 0;
+    S.aura = Math.min(MAX_AURA, S.aura || 0);
     G.setupWorld(S.seed);
     frameCache = {};
     playerFrames = charFrames[S.chr % charFrames.length];
@@ -151,16 +211,17 @@ var G = window.G = window.G || {};
     if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
 
     if (state === 'title') return updateTitle();
-    if (state === 'chars') return updateChars();
-    if (state === 'ending') {
-      endT += dt;
-      if (Math.random() < 0.5) burst(Math.random() * SW, Math.random() * 120, 3, true);
-      if (endT > 2.5 && G.Input.consumeAction()) {
-        state = 'play';
-        G.Audio.music('school');
-        say('COMET', ['You did it! MAXIMUM AURA!', 'You can keep exploring as long as you want. There might still be cats, light bulbs and hidden stuff out there!']);
-      }
+    if (state === 'board') {
+      if (G.Input.consumeAction()) { state = 'title'; G.Audio.sfx('blip'); G.Input.clearEdges(); }
       return;
+    }
+    if (state === 'chars') return updateChars();
+    if (state === 'ending') return updateEnding(dt);
+    // the clock runs until you tell Mrs. Walker
+    if (S && !S.flags.ended) {
+      var whole = Math.floor(S.time);
+      S.time += dt;
+      if (Math.floor(S.time) !== whole && Math.floor(S.time) % 15 === 0) save();
     }
     if (state === 'game') {
       if (game) game.update(dt);
@@ -223,7 +284,7 @@ var G = window.G = window.G || {};
       if (e.trick > 0) { e.trick -= dt; return; }
       if (dlg && dlg.ent === e) return;
       var dx = e.axis === 'x' ? e.sign : 0, dy = e.axis === 'y' ? e.sign : 0;
-      var nx = e.px + dx * 52 * dt, ny = e.py + dy * 52 * dt;
+      var nx = e.px + dx * 26 * dt, ny = e.py + dy * 26 * dt;
       // look one tile ahead of the leading edge
       var ax = Math.floor((nx + 8 + dx * 9) / TS), ay = Math.floor((ny + 8 + dy * 9) / TS);
       var t = m.get(ax, ay);
@@ -285,7 +346,7 @@ var G = window.G = window.G || {};
 
   function movePlayer(dt) {
     var held = G.Input.held;
-    var speed = (held.run ? 150 : 92) * dt;
+    var speed = (held.run ? 76 : 46) * dt;
     var dx = 0, dy = 0;
     if (held.left) { dx = -1; player.dir = 'left'; }
     else if (held.right) { dx = 1; player.dir = 'right'; }
@@ -293,7 +354,7 @@ var G = window.G = window.G || {};
     else if (held.down) { dy = 1; if (!dx) player.dir = 'down'; }
     player.moving = !!(dx || dy);
     if (!player.moving) { player.anim = 0; return; }
-    player.anim += dt * (held.run ? 11 : 7);
+    player.anim += dt * (held.run ? 8 : 5);
     if (dx && dy) { dx *= 0.72; dy *= 0.72; }
 
     if (dx) {
@@ -619,28 +680,32 @@ var G = window.G = window.G || {};
   // every task that is still open: {short: for the side panel, long: Comet's hint}
   function openTasks() {
     var W = G.World, out = [];
-    function where(prefix) {
+    function firstOpen(prefix) {
       var hit = null;
       Object.keys(W.ents).forEach(function (mid) {
         W.ents[mid].forEach(function (e) { if (!hit && e.id.indexOf(prefix) === 0 && !S.found[e.id]) hit = e; });
       });
+      return hit ? hit.id : null;
+    }
+    function where(prefix) {
+      var id = firstOpen(prefix), hit = id && W.find(id);
       return hit ? W.placeName(hit.map) : null;
     }
     if (S.aura >= MAX_AURA && !S.flags.ended) {
-      return [{ short: 'MAX AURA! GO TELL MRS. WALKER!', long: ['Your aura is at MAXIMUM! Go tell MRS. WALKER! Her office is at the far left end of the MIDDLE FLOOR.'] }];
+      return [{ target: 'walker', short: 'MAX AURA! GO TELL MRS. WALKER!', long: ['Your aura is at MAXIMUM! Go tell MRS. WALKER! Her office is at the far left end of the MIDDLE FLOOR.'] }];
     }
-    if (!S.flags.metDill) out.push({ short: 'FIND THE ELVES IN THE GYM', long: ['ELVES took over the GYM! Take any stairs to the LOWER FLOOR.', 'An elf named DILL has a GOLDEN PICKLE down there. You are going to want that pickle.'] });
-    else if (!S.flags.cartwheel) out.push({ short: 'BEAT TWIRL AT CARTWHEELS', long: ['TWIRL THE ELF is in the GYM on the LOWER FLOOR. Beat her in a CARTWHEEL BATTLE!'] });
-    else if (!S.flags.pickle) out.push({ short: 'WIN THE SNOWBALL BATTLE', long: ['Talk to DILL in the GYM. Beat his SNOWBALL SQUAD and the GOLDEN PICKLE is yours!'] });
-    else if (!S.flags.boss) out.push({ short: 'OPEN THE GIANT DOOR', long: ['You have the PICKLE! Go out the FRONT DOORS (the purple doors right here by me) to MOUNT COCOA.', 'The GIANT DOOR is on the far side of the volcano. The pickle is the key!'] });
-    if (!S.flags.lifting) out.push({ short: 'LIFT WITH JERRY III (ROOM 217)', long: ['JERRY THE THIRD is in ROOM 217 on the TOP FLOOR. He wants a WEIGHT LIFTING BATTLE!'] });
-    if (!S.flags.sweets) out.push({ short: 'FIND SUS GUY IN THE CAFETERIA', long: ['The SUPER ULTIMATE SWEETS GUY is in the CAFETERIA on this floor. Go catch some sweets!'] });
-    if (!S.flags.catQuest) out.push({ short: 'VISIT THE LIBRARY', long: ['WHISKERS the elf is in the LIBRARY on the TOP FLOOR. She lost something... six somethings.'] });
-    else if (count('cat') < W.CAT_TOTAL) out.push({ short: 'FIND THE CATS ' + count('cat') + '/' + W.CAT_TOTAL, long: ['My nose says there is a CAT hiding in ' + where('cat') + '!'] });
-    else if (!S.flags.catBonus) out.push({ short: 'TELL WHISKERS YOU FOUND THEM', long: ['You found all six cats! Go tell WHISKERS in the LIBRARY.'] });
-    if (count('bulb') < W.BULB_TOTAL) out.push({ short: 'LIGHT BULBS ' + count('bulb') + '/' + W.BULB_TOTAL, long: ['I spotted a LIGHT BULB in ' + where('bulb') + '. Just walk over it to grab it!'] });
-    if (count('skater') < W.SKATER_TOTAL) out.push({ short: 'TALK TO SKATERS ' + count('skater') + '/' + W.SKATER_TOTAL, long: ['Go talk to the SKATERS zooming around! Each one shares some aura. There are ' + W.SKATER_TOTAL + ' of them.'] });
-    if (count('hidden') < W.HIDDEN_TOTAL) out.push({ short: 'HIDDEN ITEMS ' + count('hidden') + '/' + W.HIDDEN_TOTAL, long: ['There is a HIDDEN ITEM somewhere in ' + where('hidden') + '. Look for a tiny sparkle on the floor!'] });
+    if (!S.flags.metDill) out.push({ target: 'dill', short: 'FIND THE ELVES IN THE GYM', long: ['ELVES took over the GYM! Take any stairs to the LOWER FLOOR.', 'An elf named DILL has a GOLDEN PICKLE down there. You are going to want that pickle.'] });
+    else if (!S.flags.cartwheel) out.push({ target: 'twirl', short: 'BEAT TWIRL AT CARTWHEELS', long: ['TWIRL THE ELF is in the GYM on the LOWER FLOOR. Beat her in a CARTWHEEL BATTLE!'] });
+    else if (!S.flags.pickle) out.push({ target: 'dill', short: 'WIN THE SNOWBALL BATTLE', long: ['Talk to DILL in the GYM. Beat his SNOWBALL SQUAD and the GOLDEN PICKLE is yours!'] });
+    else if (!S.flags.boss) out.push({ target: 'gdoor', short: 'OPEN THE GIANT DOOR', long: ['You have the PICKLE! Go out the FRONT DOORS (the purple doors right here by me) to MOUNT COCOA.', 'The GIANT DOOR is on the far side of the volcano. The pickle is the key!'] });
+    if (!S.flags.lifting) out.push({ target: 'jerry', short: 'LIFT WITH JERRY III (ROOM 217)', long: ['JERRY THE THIRD is in ROOM 217 on the TOP FLOOR. He wants a WEIGHT LIFTING BATTLE!'] });
+    if (!S.flags.sweets) out.push({ target: 'sus', short: 'FIND SUS GUY IN THE CAFETERIA', long: ['The SUPER ULTIMATE SWEETS GUY is in the CAFETERIA on this floor. Go catch some sweets!'] });
+    if (!S.flags.catQuest) out.push({ target: 'whiskers', short: 'VISIT THE LIBRARY', long: ['WHISKERS the elf is in the LIBRARY on the TOP FLOOR. She lost something... six somethings.'] });
+    else if (count('cat') < W.CAT_TOTAL) out.push({ target: firstOpen('cat'), short: 'FIND THE CATS ' + count('cat') + '/' + W.CAT_TOTAL, long: ['My nose says there is a CAT hiding in ' + where('cat') + '!'] });
+    else if (!S.flags.catBonus) out.push({ target: 'whiskers', short: 'TELL WHISKERS YOU FOUND THEM', long: ['You found all six cats! Go tell WHISKERS in the LIBRARY.'] });
+    if (count('bulb') < W.BULB_TOTAL) out.push({ target: firstOpen('bulb'), short: 'LIGHT BULBS ' + count('bulb') + '/' + W.BULB_TOTAL, long: ['I spotted a LIGHT BULB in ' + where('bulb') + '. Just walk over it to grab it!'] });
+    if (count('skater') < W.SKATER_TOTAL) out.push({ target: firstOpen('skater'), short: 'TALK TO SKATERS ' + count('skater') + '/' + W.SKATER_TOTAL, long: ['Go talk to the SKATERS zooming around! Each one shares some aura. There are ' + W.SKATER_TOTAL + ' of them.'] });
+    if (count('hidden') < W.HIDDEN_TOTAL) out.push({ target: firstOpen('hidden'), short: 'HIDDEN ITEMS ' + count('hidden') + '/' + W.HIDDEN_TOTAL, long: ['There is a HIDDEN ITEM somewhere in ' + where('hidden') + '. Look for a tiny sparkle on the floor!'] });
     if (!out.length) out.push({ short: 'PLAY BATTLES AGAIN FOR AURA', long: ['You found everything! Play any battle again for a little more aura.'] });
     return out;
   }
@@ -703,7 +768,9 @@ var G = window.G = window.G || {};
       case 'comet': talkComet(); break;
 
       case 'walker':
-        if (S.aura >= MAX_AURA) {
+        if (S.flags.ended) {
+          say('MRS. WALKER', ['There is our official AURA FARMER! Your time was ' + fmtTime(S.time) + '.', 'Keep exploring. I hear there is always more aura out there!']);
+        } else if (S.aura >= MAX_AURA) {
           say('MRS. WALKER', [
             'Well, hello there!',
             'Wait a second... what is that GLOW?',
@@ -715,6 +782,8 @@ var G = window.G = window.G || {};
             save();
             state = 'ending';
             endT = 0;
+            endPhase = 'show';
+            initials = ['A', 'A', 'A']; initCur = 0; initMsg = '';
             G.Audio.music('party');
             G.Audio.sfx('fanfare');
           });
@@ -1016,6 +1085,86 @@ var G = window.G = window.G || {};
     if (k >= 1 && Math.random() < 0.3) burst(x + (Math.random() - 0.5) * 16, y - 6, 1, true);
   }
 
+  // ---- the yellow arrow: points the way to the next task -----------------
+  // (same arrow as Ashland the Game. You can go anywhere; it is only a helper.)
+  function guideTargetPos() {
+    var task = openTasks()[0];
+    if (!task || !task.target) return null;
+    var m = map(), maps = G.Maps.all, W = G.World;
+    var tm, tpos;
+    if (task.target === 'gdoor') {
+      var gd = maps.volcano.gdoor;
+      tm = 'volcano';
+      tpos = { x: (gd.x + gd.w / 2) * TS, y: (gd.y + gd.h) * TS - 8 };
+    } else {
+      var e = W.find(task.target);
+      if (!e) return null;
+      tm = e.map;
+      tpos = { x: e.px + 8, y: e.py + 8 };
+    }
+    if (tm === mapId) return tpos;
+    function mid(k) { var xy = k.split(','); return { x: +xy[0] * TS + 8, y: +xy[1] * TS + 8 }; }
+    function nearest(keys) {
+      var best = null, bd = Infinity;
+      keys.forEach(function (k) {
+        var p = mid(k);
+        var d = (p.x - player.x - 8) * (p.x - player.x - 8) + (p.y - player.y - 8) * (p.y - player.y - 8);
+        if (d < bd) { bd = d; best = p; }
+      });
+      return best;
+    }
+    function stairsWhere(test) {
+      return nearest(Object.keys(m.stairs || {}).filter(function (k) { return test(m.stairs[k]); }));
+    }
+    // on Mount Cocoa: the way anywhere else is back through the school doors
+    if (mapId === 'volcano') return { x: 21 * TS, y: 1 * TS + 8 };
+    // in a room: the way anywhere else is out the door
+    if (!m.isHall) return stairsWhere(function (st) { return st.exit; }) || stairsWhere(function (st) { return st.goRoom; });
+    // in a hallway: which hallway do we need?
+    var ret = G.Maps.returns[tm + ':0'];
+    var hall = (maps[tm].isHall || tm === 'volcano') ? tm : (ret ? ret.map : null);
+    if (hall === mapId) return stairsWhere(function (st) { return st.goRoom === tm; });
+    if (hall === 'volcano') {
+      if (mapId === 'middle') return nearest(Object.keys(W.frontKeys));
+      hall = 'middle';
+    }
+    return stairsWhere(function (st) {
+      return st.options && st.options.some(function (o) { return o.map === hall; });
+    });
+  }
+  function drawArrowAt(x, y, angle) {
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.rotate(angle);
+    ctx.fillStyle = '#1e7a3c';
+    ctx.beginPath();
+    ctx.moveTo(9, 0); ctx.lineTo(-3, -7); ctx.lineTo(-3, -2.5); ctx.lineTo(-9, -2.5);
+    ctx.lineTo(-9, 2.5); ctx.lineTo(-3, 2.5); ctx.lineTo(-3, 7); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f7d84d';
+    ctx.beginPath();
+    ctx.moveTo(7, 0); ctx.lineTo(-1.5, -5); ctx.lineTo(-1.5, -1.2); ctx.lineTo(-7.5, -1.2);
+    ctx.lineTo(-7.5, 1.2); ctx.lineTo(-1.5, 1.2); ctx.lineTo(-1.5, 5); ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawGuideArrow(cam) {
+    if (dlg || transition || doorAnim) return;
+    var t = guideTargetPos();
+    if (!t) return;
+    var px = player.x + 8, py = player.y + 8;
+    var dx = t.x - px, dy = t.y - py;
+    if (Math.hypot(dx, dy) < 56) {
+      // close: hover over the target and point down at it
+      drawArrowAt(t.x - cam.x, t.y - 30 - cam.y + Math.sin(clock * 5.5) * 2.5, Math.PI / 2);
+    } else {
+      // far: float in front of the player, aimed at the target
+      var a = Math.atan2(dy, dx);
+      var pulse = Math.sin(clock * 5) * 2;
+      drawArrowAt(px + Math.cos(a) * (22 + pulse) - cam.x, py + Math.sin(a) * (22 + pulse) - cam.y - 4, a);
+    }
+  }
+
   function drawWorld() {
     var m = map();
     var cam = cameraPos();
@@ -1187,6 +1336,8 @@ var G = window.G = window.G || {};
       for (var i = 0; i < nfl; i++) ctx.fillRect(Math.round(snow[i].x), Math.round(snow[i].y), snow[i].s, snow[i].s);
     }
 
+    drawGuideArrow(cam);
+
     floats.forEach(function (f2) {
       ctx.globalAlpha = Math.min(1, (1.6 - f2.t) * 2);
       text(ctx, f2.text, Math.max(50, Math.min(SW - 50, f2.x - cam.x)), f2.y - cam.y - f2.t * 18, 8, f2.color);
@@ -1271,6 +1422,10 @@ var G = window.G = window.G || {};
       text(ctx, '???', ix + 16, iy + 2, 8, '#6a7090', 'left');
     }
 
+    // the clock
+    text(ctx, 'TIME', ix, 130, 8, '#7fd4ff', 'left');
+    text(ctx, fmtTime(S.time), ix, 142, 8, S.flags.ended ? '#ffe36a' : '#ffffff', 'left');
+
     // the next thing to do
     ctx.fillStyle = '#7fd4ff';
     ctx.fillRect(x + 6, 194, w - 10, 1);
@@ -1313,15 +1468,102 @@ var G = window.G = window.G || {};
   }
 
   function updateTitle() {
-    var has = !!loadSave();
-    if (has) {
-      if (G.Input.consumeDir('up') || G.Input.consumeDir('down')) { titleSel = 1 - titleSel; G.Audio.sfx('blip'); }
-    } else titleSel = 0;
+    var opts = titleOptions();
+    if (titleSel >= opts.length) titleSel = 0;
+    if (G.Input.consumeDir('up')) { titleSel = (titleSel + opts.length - 1) % opts.length; G.Audio.sfx('blip'); }
+    if (G.Input.consumeDir('down')) { titleSel = (titleSel + 1) % opts.length; G.Audio.sfx('blip'); }
     if (G.Input.consumeAction()) {
       G.Audio.unlock();
       G.Audio.sfx('good');
-      if (has && titleSel === 0) startGame(loadSave());
+      var pick = opts[titleSel];
+      if (pick === 'KEEP PLAYING') startGame(loadSave());
+      else if (pick === 'LEADERBOARD') { state = 'board'; board.mine = null; loadBoard(); G.Input.clearEdges(); }
       else { state = 'chars'; charSel = 0; G.Input.clearEdges(); }
+    }
+  }
+  function titleOptions() {
+    return loadSave() ? ['KEEP PLAYING', 'NEW GAME', 'LEADERBOARD'] : ['START GAME', 'LEADERBOARD'];
+  }
+
+  // the list of fastest times; `y0` is where the heading goes
+  function drawBoardList(y0) {
+    var W = SW + SIDE_W;
+    text(ctx, 'FASTEST AURA FARMERS', W / 2, y0, 12, '#ffe36a');
+    var list = board.list, mine = board.mine, myRank = -1;
+    if (mine) {
+      for (var r = 0; r < list.length; r++) {
+        if (list[r].initials === mine.initials && list[r].secs === mine.secs) { myRank = r; break; }
+      }
+    }
+    if (board.status === 'loading') { text(ctx, 'LOADING...', W / 2, y0 + 60, 8, '#ffffff'); return; }
+    if (!list.length) text(ctx, 'NO TIMES YET. BE THE FIRST!', W / 2, y0 + 60, 8, '#ffffff');
+    for (var i = 0; i < Math.min(10, list.length); i++) {
+      var col = i % 2, row = Math.floor(i / 2);
+      var me = i === myRank;
+      var bx = W / 2 - 150 + col * 160, by = y0 + 24 + row * 16;
+      if (me) { ctx.fillStyle = 'rgba(255,227,106,0.25)'; ctx.fillRect(bx - 4, by - 4, 150, 15); }
+      var c = me ? '#ffe36a' : i < 3 ? '#ffffff' : '#cfe0f5';
+      text(ctx, (i + 1) + '.', bx + 24, by, 8, c, 'right');
+      text(ctx, list[i].initials, bx + 34, by, 8, c, 'left');
+      text(ctx, fmtTime(list[i].secs), bx + 140, by, 8, c, 'right');
+    }
+    if (mine && myRank >= 10) text(ctx, 'YOU ARE NUMBER ' + (myRank + 1) + ':  ' + mine.initials + '  ' + fmtTime(mine.secs), W / 2, y0 + 108, 8, '#ffe36a');
+    if (board.status === 'offline') text(ctx, '(NO INTERNET: TIMES FROM THIS COMPUTER)', W / 2, y0 + 122, 7, '#aab4d8');
+  }
+  function drawBoard() {
+    var W = SW + SIDE_W;
+    drawNight();
+    drawBoardList(40);
+    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO GO BACK', W / 2, 200, 8, '#7fd4ff');
+    drawSnowAll();
+  }
+
+  // ---- the ending: your time, your initials, the leaderboard -------------
+  function updateEnding(dt) {
+    endT += dt;
+    initMsgT -= dt;
+    if (Math.random() < 0.5) burst(Math.random() * SW, Math.random() * 120, 3, true);
+    if (endPhase === 'show') {
+      if (endT > 2.5 && G.Input.consumeAction()) {
+        G.Input.clearEdges();
+        if (S.flags.scored) { endPhase = 'board'; loadBoard(); }
+        else { endPhase = 'enter'; G.Input.setTextMode(true); }
+        endT = 0;
+      }
+    } else if (endPhase === 'enter') {
+      var A0 = 65;
+      G.Input.consumeTyped().forEach(function (ch) {
+        if (ch === '<') { initCur = Math.max(0, initCur - 1); }
+        else { initials[initCur] = ch; initCur = Math.min(2, initCur + 1); G.Audio.sfx('blip'); }
+      });
+      var step = G.Input.consumeDir('up') ? 1 : G.Input.consumeDir('down') ? -1 : 0;
+      if (step) {
+        initials[initCur] = String.fromCharCode(A0 + (initials[initCur].charCodeAt(0) - A0 + step + 26) % 26);
+        G.Audio.sfx('blip');
+      }
+      if (G.Input.consumeDir('left')) initCur = Math.max(0, initCur - 1);
+      if (G.Input.consumeDir('right')) initCur = Math.min(2, initCur + 1);
+      if (endT > 0.4 && G.Input.consumeAction()) {
+        var ini = initials.join('');
+        if (BLOCKED.indexOf(ini) >= 0) {
+          initMsg = 'PICK DIFFERENT INITIALS!';
+          initMsgT = 2.5;
+          G.Audio.sfx('oops');
+        } else {
+          G.Input.setTextMode(false);
+          S.flags.scored = true;
+          S.initials = ini;
+          save();
+          submitScore(ini, Math.floor(S.time));
+          G.Audio.sfx('fanfare');
+          endPhase = 'board';
+          endT = 0;
+        }
+      }
+    } else if (endT > 1 && G.Input.consumeAction()) {
+      state = 'play';
+      G.Audio.music('school');
+      say('COMET', ['You did it! MAXIMUM AURA in ' + fmtTime(S.time) + '!', 'You can keep exploring as long as you want. There might still be cats, light bulbs and hidden stuff out there!']);
     }
   }
   function drawTitle() {
@@ -1331,15 +1573,13 @@ var G = window.G = window.G || {};
     bigTitle('ASHLAND', 34, 24, 'rgba(127,212,255,' + (0.35 + pulse * 0.3) + ')');
     bigTitle('AURA FARMING', 70, 24, 'rgba(215,123,255,' + (0.35 + pulse * 0.3) + ')');
     var cm = A.comet()[Math.floor(clock * 2) % 2];
-    ctx.drawImage(cm, 0, 0, 16, 16, W / 2 - 24, 112, 48, 48);
-    var has = !!loadSave();
-    var opts = has ? ['KEEP PLAYING', 'NEW GAME'] : ['PRESS GO TO START'];
+    ctx.drawImage(cm, 0, 0, 16, 16, W / 2 - 24, 108, 48, 48);
+    var opts = titleOptions();
     opts.forEach(function (o, i) {
       var on = i === titleSel;
-      if (!has && Math.floor(clock * 2.5) % 2) return;
-      text(ctx, (has && on ? '> ' : '') + o, W / 2, 178 + i * 16, 8, on ? '#ffe36a' : '#aab4d8');
+      text(ctx, (on ? '> ' : '  ') + o + (on ? ' <' : '  '), W / 2, 168 + i * 15, 8, on ? '#ffe36a' : '#aab4d8');
     });
-    text(ctx, 'ARROWS OR WASD: MOVE   SPACE: GO   SHIFT: RUN', W / 2, 222, 7, '#cfe0f5');
+    text(ctx, 'ARROWS OR WASD: MOVE   SPACE: GO   SHIFT: RUN', W / 2, 224, 7, '#cfe0f5');
     drawSnowAll();
   }
 
@@ -1378,6 +1618,37 @@ var G = window.G = window.G || {};
   function drawEnding() {
     var W = SW + SIDE_W;
     drawNight();
+    if (endPhase === 'board') {
+      text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 16, 12, '#ffffff');
+      drawBoardList(44);
+      if (endT > 1 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO KEEP EXPLORING', W / 2, 210, 8, '#7fd4ff');
+      ctx.save(); ctx.scale(W / SW, 1); drawSparks(); ctx.restore();
+      drawSnowAll();
+      return;
+    }
+    if (endPhase === 'enter') {
+      bigTitle('YOUR TIME', 18, 16, 'rgba(127,212,255,0.5)');
+      bigTitle(fmtTime(S.time), 44, 32, 'rgba(255,215,80,0.6)');
+      text(ctx, 'ENTER YOUR 3 INITIALS', W / 2, 86, 8, '#ffffff');
+      for (var b = 0; b < 3; b++) {
+        var bx = W / 2 - 58 + b * 40, on = b === initCur;
+        ctx.fillStyle = on ? '#ffe36a' : '#ffffff';
+        ctx.fillRect(bx, 112, 36, 40);
+        ctx.fillStyle = '#10142a';
+        ctx.fillRect(bx + 2, 114, 32, 36);
+        text(ctx, initials[b], bx + 19, 120, 24, on ? '#ffe36a' : '#ffffff');
+        if (on) {
+          A.drawArrow(ctx, 'up', bx + 18, 106, 4, '#ffe36a');
+          A.drawArrow(ctx, 'down', bx + 18, 158, 4, '#ffe36a');
+        }
+      }
+      if (initMsgT > 0) text(ctx, initMsg, W / 2, 170, 8, '#ff9a9a');
+      else text(ctx, 'TYPE LETTERS, OR USE UP / DOWN / LEFT / RIGHT', W / 2, 170, 7, '#cfe0f5');
+      if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO WHEN YOU ARE DONE', W / 2, 190, 8, '#7fd4ff');
+      ctx.save(); ctx.scale(W / SW, 1); drawSparks(); ctx.restore();
+      drawSnowAll();
+      return;
+    }
     var pulse = 0.5 + 0.5 * Math.sin(clock * 5);
     bigTitle('MAXIMUM', 20, 24, 'rgba(255,215,80,' + (0.4 + pulse * 0.4) + ')');
     bigTitle('AURA!', 54, 32, 'rgba(255,120,210,' + (0.4 + pulse * 0.4) + ')');
@@ -1396,8 +1667,8 @@ var G = window.G = window.G || {};
     var hop = Math.abs(Math.sin(clock * 5)) * 8;
     ctx.drawImage(f, 0, 0, 16, f.height, cx - 24, cy + 24 - f.height * 3 - hop, 48, f.height * 3);
     text(ctx, 'OFFICIAL AURA FARMER OF ASHLAND ELEMENTARY', W / 2, 186, 8, '#ffffff');
-    text(ctx, 'CATS ' + count('cat') + '/6   BULBS ' + count('bulb') + '/12   HIDDEN ' + count('hidden') + '/6', W / 2, 202, 8, '#7fd4ff');
-    if (endT > 2.5 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO KEEP EXPLORING', W / 2, 222, 8, '#ffe36a');
+    text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 202, 8, '#ffe36a');
+    if (endT > 2.5 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO!', W / 2, 222, 8, '#7fd4ff');
     ctx.save();
     ctx.scale(W / SW, 1);
     drawSparks();
@@ -1407,6 +1678,7 @@ var G = window.G = window.G || {};
 
   function draw() {
     if (state === 'title') return drawTitle();
+    if (state === 'board') return drawBoard();
     if (state === 'chars') return drawChars();
     if (state === 'ending') return drawEnding();
     ctx.save();
@@ -1435,7 +1707,7 @@ var G = window.G = window.G || {};
     step: step,
     start: function (s) { startGame(s || newSave()); },
     info: function () {
-      return { state: state, map: mapId, x: player.x, y: player.y, aura: S && S.aura, dlg: dlg && dlg.pages[dlg.i].join(' '), game: game && game.phase, S: S };
+      return { state: state, endPhase: endPhase, guide: state === 'play' ? guideTargetPos() : null, map: mapId, x: player.x, y: player.y, aura: S && S.aura, dlg: dlg && dlg.pages[dlg.i].join(' '), game: game && game.phase, S: S };
     },
     teleport: function (id, tx, ty) { mapId = id; player.x = tx * TS; player.y = ty * TS; lastTrigger = null; transition = null; },
     talkTo: function (id) { var e = G.World.find(id); if (e) talk(e); return !!e; },
