@@ -241,6 +241,7 @@ var G = window.G = window.G || {};
     place('m-walker', { kind: 'walker', id: 'walker', name: 'MRS. WALKER' }, spots['m-walker'] || { x: 3, y: 6 }, true);
     place('m-caf', { kind: 'sus', id: 'sus', name: 'SUS GUY' }, { x: 5, y: 10 }, true);
     place('t-217', { kind: 'jerry', id: 'jerry', name: 'JERRY III' }, { x: 7, y: 5 }, true);
+    place('t-217', { kind: 'piercey', id: 'piercey', name: 'MR. PIERCEY' }, { x: 11, y: 2 }, true);
     place('t-lib', { kind: 'elf', role: 'whiskers', id: 'whiskers', name: 'WHISKERS', look: 5, hat: '#9a6ee0' }, spots['t-lib'] || { x: 9, y: 4 }, true);
 
     // the elf crew has taken over the gym

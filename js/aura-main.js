@@ -205,6 +205,7 @@ var G = window.G = window.G || {};
     var f;
     if (e.kind === 'comet') f = A.comet();
     else if (e.kind === 'walker') f = G.Sprites.makeAdult(G.TEACHERS['m-walker'].sprite);
+    else if (e.kind === 'piercey') f = G.Sprites.makeAdult(G.PIERCEY.sprite);
     else if (e.kind === 'sus') f = A.susGuy();
     else if (e.kind === 'jerry') f = A.jerry();
     else if (e.kind === 'elf') f = A.elf(e.look || 0, e.hat, e.shirt);
@@ -722,6 +723,24 @@ var G = window.G = window.G || {};
             'Hello! I hear you are farming AURA today. What a great snow day project!',
             'Your meter is at ' + Math.floor(S.aura / MAX_AURA * 100) + ' percent. Come back and tell me when it reaches MAXIMUM!'
           ]);
+        }
+        break;
+
+      case 'piercey':
+        if (!S.flags.metPiercey) {
+          S.flags.metPiercey = true;
+          say('MR. PIERCEY', [
+            'Hey, you made it to ROOM 217! Welcome to my classroom.',
+            'Did you know my class came up with this WHOLE game? The pickle, the volcano, the Giant Elf... all of it.',
+            'I am very proud of them. That kind of teamwork has serious aura.',
+            'Here, have some aura from me. Now go fill that meter!'
+          ], function () { addAura(25, 'TEACHER BONUS!'); });
+        } else {
+          say('MR. PIERCEY', [[
+            S.flags.lifting ? 'You out-lifted JERRY THE THIRD in MY room? I saw the whole thing. Amazing!' : 'JERRY THE THIRD keeps asking for a WEIGHT LIFTING BATTLE. Think you can take him?',
+            'Remember: you can never lose in this game. So try everything!',
+            'If you get stuck, go ask COMET. That hedgehog knows everything.'
+          ][hintIdx++ % 3]]);
         }
         break;
 

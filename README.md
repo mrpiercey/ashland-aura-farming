@@ -31,6 +31,7 @@ Progress saves in the browser, so a student can close the tab and keep going lat
 | Lose enough, throw snowballs at elves | 3 wipeouts unlocks Snowball Frenzy (Flurry the Elf runs it after that). |
 | Giant Elf boss is Mr. Richards | Behind the Giant Door. Fill his Jolly Meter to shrink him back. |
 | Jerry III | Room 217, Weight Lifting Battle. |
+| Mr. Piercey | Also in Room 217. Gives a one-time aura bonus. |
 | Comet the silver hedgehog | By the front doors. Talk to him for hints. |
 | SUS Guy | Cafeteria. He makes it rain sweets. |
 | Skaters | Gliding around the icy hallways and the pond. |
