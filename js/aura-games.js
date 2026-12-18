@@ -41,7 +41,7 @@ var G = window.G = window.G || {};
     panel(ctx, 20, y, SW - 40, h);
     text(ctx, title, SW / 2, y + 12, 10, color || '#ffe36a');
     lines.forEach(function (l, i) { text(ctx, l, SW / 2, y + 34 + i * 14, 8, '#ffffff'); });
-    if (Math.floor(t * 2.5) % 2 === 0) text(ctx, 'PRESS GO!', SW / 2, y + h - 18, 8, '#7fd4ff');
+    if (Math.floor(t * 2.5) % 2 === 0) text(ctx, 'PRESS ENTER!', SW / 2, y + h - 18, 8, '#7fd4ff');
   }
 
   function base(g, title, how) {
@@ -103,13 +103,13 @@ var G = window.G = window.G || {};
     if (mode === 'snowball') {
       g.goal = 14;
       slots = [{ x: 62, y: 96 }, { x: 160, y: 80 }, { x: 258, y: 96 }];
-      base(g, 'SNOWBALL BATTLE!', ['LEFT / RIGHT: SLIDE AROUND', 'GO: THROW A SNOWBALL', 'TAG THE ELVES ' + g.goal + ' TIMES!', '5 TAGS = SUPER SONIC SNOWBALL']);
+      base(g, 'SNOWBALL BATTLE!', ['LEFT / RIGHT: SLIDE AROUND', 'ENTER: THROW A SNOWBALL', 'TAG THE ELVES ' + g.goal + ' TIMES!', '5 TAGS = SUPER SONIC SNOWBALL']);
       g.winTitle = 'THE ELVES GIVE UP!';
       g.winLines = ['THE SNOWBALL SQUAD IS', 'LAUGHING TOO HARD TO THROW!'];
     } else if (mode === 'frenzy') {
       timeLeft = 25;
       slots = [{ x: 50, y: 96 }, { x: 122, y: 76 }, { x: 198, y: 76 }, { x: 270, y: 96 }, { x: 160, y: 118 }];
-      base(g, 'SNOWBALL FRENZY!', ['THE ELVES CAN NOT THROW BACK!', 'TAG AS MANY AS YOU CAN', 'BEFORE TIME RUNS OUT!']);
+      base(g, 'SNOWBALL FRENZY!', ['THE ELVES CAN NOT THROW BACK!', 'ENTER: THROW A SNOWBALL', 'BEFORE TIME RUNS OUT!']);
       g.winTitle = 'FRENZY OVER!';
     } else if (mode === 'sweets') {
       g.goal = 20;
@@ -121,7 +121,7 @@ var G = window.G = window.G || {};
       g.goal = 44;
       bossFrames = A.giantElf();
       boss = { x: SW / 2, t: 0, wob: 0, throwT: 2, phase: 1, say: '', sayT: 0 };
-      base(g, 'THE GIANT ELF!', ['FILL HIS JOLLY METER', 'WITH SNOWBALLS!', 'CATCH SWEETS TO CHARGE UP', 'SUPER SONIC SNOWBALLS!']);
+      base(g, 'THE GIANT ELF!', ['ENTER: THROW A SNOWBALL', 'FILL HIS JOLLY METER!', 'CATCH SWEETS TO CHARGE UP', 'SUPER SONIC SNOWBALLS!']);
       g.winTitle = 'HO HO HO HA HA HA!';
       g.winLines = ['THE GIANT ELF IS LAUGHING', 'SO HARD HE IS SHRINKING!'];
     }
@@ -601,7 +601,7 @@ var G = window.G = window.G || {};
     function newZone() { zone = 0.22 + Math.random() * 0.56; }
     function zoneW() { return 0.34 - reps * 0.035; }
     g.peek = function () { return lock <= 0 && Math.abs(0.5 + 0.5 * Math.sin(mt) - zone) <= zoneW() / 2 - 0.02; };   // test hook
-    base(g, 'WEIGHT LIFTING BATTLE!', ['PRESS GO WHEN THE SNOWFLAKE', 'IS IN THE GREEN ZONE!', 'LIFT 5 TIMES TO BEAT JERRY III.']);
+    base(g, 'WEIGHT LIFTING BATTLE!', ['PRESS ENTER WHEN THE SNOWFLAKE', 'IS IN THE GREEN ZONE!', 'LIFT 5 TIMES TO BEAT JERRY III.']);
     g.winTitle = 'STRONGEST IN THE SCHOOL!';
     g.winLines = ['YOU OUT-LIFTED', 'JERRY THE THIRD!'];
     newZone();
@@ -675,7 +675,7 @@ var G = window.G = window.G || {};
       ctx.fillRect(sx - 1, my - 5, 3, 24);
       ctx.fillRect(sx - 5, my + 6, 11, 3);
       ctx.fillRect(sx - 3, my + 2, 7, 11);
-      text(ctx, 'PRESS GO IN THE GREEN!', SW / 2, 226, 8, '#ffffff');
+      text(ctx, 'PRESS ENTER IN THE GREEN!', SW / 2, 226, 8, '#ffffff');
     };
     return g;
   }

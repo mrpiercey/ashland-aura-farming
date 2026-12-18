@@ -1725,7 +1725,7 @@ var G = window.G = window.G || {};
     var W = SW + SIDE_W;
     drawNight();
     drawBoardList(40);
-    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO GO BACK', W / 2, 200, 8, '#7fd4ff');
+    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO GO BACK', W / 2, 200, 8, '#7fd4ff');
     drawSnowAll();
   }
 
@@ -1790,7 +1790,7 @@ var G = window.G = window.G || {};
       var on = i === titleSel;
       text(ctx, (on ? '> ' : '  ') + o + (on ? ' <' : '  '), W / 2, 168 + i * 15, 8, on ? '#ffe36a' : '#aab4d8');
     });
-    text(ctx, 'ARROWS OR WASD: MOVE   SPACE: GO   SHIFT: RUN', W / 2, 224, 7, '#cfe0f5');
+    text(ctx, 'ARROWS: MOVE   ENTER: GO   SHIFT: RUN', W / 2, 224, 7, '#cfe0f5');
     drawSnowAll();
   }
 
@@ -1822,7 +1822,7 @@ var G = window.G = window.G || {};
       ctx.drawImage(fr, 0, 0, 16, fr.height, Math.round(cx - 8 * sc), 160 - fr.height * sc, 16 * sc, fr.height * sc);
     });
     text(ctx, '< LEFT / RIGHT >', W / 2, 180, 8, '#ffffff');
-    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO PICK', W / 2, 200, 8, '#7fd4ff');
+    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO PICK', W / 2, 200, 8, '#7fd4ff');
     drawSnowAll();
   }
 
@@ -1832,7 +1832,7 @@ var G = window.G = window.G || {};
     if (endPhase === 'board') {
       text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 16, 12, '#ffffff');
       drawBoardList(44);
-      if (endT > 1 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO KEEP EXPLORING', W / 2, 210, 8, '#7fd4ff');
+      if (endT > 1 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO KEEP EXPLORING', W / 2, 210, 8, '#7fd4ff');
       ctx.save(); ctx.scale(W / SW, 1); drawSparks(); ctx.restore();
       drawSnowAll();
       return;
@@ -1855,7 +1855,7 @@ var G = window.G = window.G || {};
       }
       if (initMsgT > 0) text(ctx, initMsg, W / 2, 170, 8, '#ff9a9a');
       else text(ctx, 'TYPE LETTERS, OR USE UP / DOWN / LEFT / RIGHT', W / 2, 170, 7, '#cfe0f5');
-      if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO WHEN YOU ARE DONE', W / 2, 190, 8, '#7fd4ff');
+      if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER WHEN YOU ARE DONE', W / 2, 190, 8, '#7fd4ff');
       ctx.save(); ctx.scale(W / SW, 1); drawSparks(); ctx.restore();
       drawSnowAll();
       return;
@@ -1879,7 +1879,7 @@ var G = window.G = window.G || {};
     ctx.drawImage(f, 0, 0, 16, f.height, cx - 24, cy + 24 - f.height * 3 - hop, 48, f.height * 3);
     text(ctx, 'OFFICIAL AURA FARMER OF ASHLAND ELEMENTARY', W / 2, 186, 8, '#ffffff');
     text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 202, 8, '#ffe36a');
-    if (endT > 2.5 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO!', W / 2, 222, 8, '#7fd4ff');
+    if (endT > 2.5 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER!', W / 2, 222, 8, '#7fd4ff');
     ctx.save();
     ctx.scale(W / SW, 1);
     drawSparks();

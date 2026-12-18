@@ -14,7 +14,7 @@ in a browser. Works with a keyboard or a touch screen.
 | Action | Keys |
 |---|---|
 | Walk | Arrow keys or WASD |
-| GO (talk, pick, throw) | Space or Enter |
+| ENTER (talk, pick, throw snowballs) | Enter or Space (the ENTER button on a tablet) |
 | Run | Hold Shift |
 | Sound on/off | M or the music-note button |
 | Walk somewhere / talk to someone | Click or tap them. The player walks over and starts talking. |
