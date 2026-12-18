@@ -117,7 +117,9 @@ var G = window.G = window.G || {};
       power: 1, warmth: 3, oops: 0, time: 0
     };
   }
+  var testMode = false;        // the #boss test link: nothing is saved or posted
   function save() {
+    if (testMode) return;
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
   }
   function loadSave() {
@@ -146,6 +148,20 @@ var G = window.G = window.G || {};
     window.addEventListener('resize', fit);
     titleSel = 0;
     loadBoard();
+    // test link: ashland-aura-farming.web.app/#boss jumps straight to the Giant Door
+    if (location.hash === '#boss') {
+      testMode = true;
+      startGame({
+        seed: 4242, chr: 0, aura: 400, time: 0, power: 1, warmth: 3, oops: 0, found: {},
+        flags: { intro: true, metDill: true, cartwheel: true, snowballWin: true, pickle: true, scored: true }
+      });
+      var gd = G.Maps.all.volcano.gdoor;
+      mapId = 'volcano';
+      player.x = (gd.x + 1) * TS; player.y = (gd.y + gd.h) * TS - 3; player.dir = 'up';
+      G.Audio.music('volcano');
+      showBanner('TEST: THE GIANT DOOR');
+      giantDoor();
+    }
     window.addEventListener('beforeunload', function () { if (S) save(); });
     requestAnimationFrame(loop);
   }
