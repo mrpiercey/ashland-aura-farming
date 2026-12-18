@@ -49,6 +49,8 @@ Progress saves in the browser, so a student can close the tab and keep going lat
 | Raining Sweets | SUS Guy's game, and the last part of the Giant Elf showdown. |
 | Hidden items | Power Mittens (stronger snowballs) and Cocoa Mugs (more warmth). Look for a tiny sparkle. |
 | Find the Cats | Whiskers the elf in the library lost six cats. |
+| (Easter egg) Santa Skeleton | Click a desk in Mr. Richards' room (216). +20 aura the first time. |
+| (Joke) Clicking walls | "That's a wall." ... "Despite how hard you try, it's still a wall." The 11th click gives 1 aura. |
 
 ## Files
 

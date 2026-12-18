@@ -39,6 +39,9 @@ var G = window.G = window.G || {};
   var blobs = [];              // cocoa and marshmallows flying out of the volcano
   var titleSel = 0, charSel = 0, hintIdx = 0;
   var autoWalk = null;         // click-to-walk: {path, i, target}
+  var wallSay = null;          // a joke over a clicked wall: {text, x, y, t}
+  var wallClicks = 0;
+  var santa = null;            // the Santa Skeleton easter egg: {x, y, t, sink}
   var endT = 0, endPhase = 'show';
   var initials = ['A', 'A', 'A'], initCur = 0, initMsg = '', initMsgT = 0;
 
@@ -260,6 +263,7 @@ var G = window.G = window.G || {};
     }
     updateEnts(dt);
     updateVolcano(dt);
+    updateEggs(dt);
     if (doorAnim) {
       doorAnim.t += dt;
       if (doorAnim.t >= 1.8) { var cb = doorAnim.cb; doorAnim = null; cb(); }
@@ -526,6 +530,8 @@ var G = window.G = window.G || {};
   function warpTo(id, tx, ty, dir, bannerText, sfxName) {
     G.Audio.sfx(sfxName || 'door');
     autoWalk = null;
+    santa = null;
+    wallSay = null;
     transition = {
       phase: 'out', t: 0,
       onMid: function () {
@@ -1022,6 +1028,7 @@ var G = window.G = window.G || {};
     if (best) return talk(best);
     var t = map().get(fx, fy);
     if (t === 'sign') readSign();
+    else if (mapId === 't-216' && DESKS[t]) santaSkeleton(fx, fy);
     else if (t === 'gdoor') giantDoor();
     else if (t === 'purple' || t === 'schooldoor') { bumpCool = 0; bump(t); }
   }
@@ -1082,6 +1089,8 @@ var G = window.G = window.G || {};
     var tx = Math.floor(wx / TS), ty = Math.floor(wy / TS);
     if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) return;
     var t = m.get(tx, ty);
+    if (WALLS[t]) { wallJoke(tx, ty); return; }
+    if (mapId === 't-216' && DESKS[t]) { santaSkeleton(tx, ty); return; }
     var trigger = (m.doors && m.doors[tx + ',' + ty]) || (m.stairs && m.stairs[tx + ',' + ty]);
     if (isWalk(t) && !trigger && !G.World.isTrigger(t)) {
       startAutoWalk({ kind: 'tile', x: tx, y: ty, onto: true });
@@ -1216,6 +1225,122 @@ var G = window.G = window.G || {};
   }
   G.onCanvasTap = onCanvasTap;
 
+  // ---- clicking a wall -----------------------------------------------------
+  var WALLS = { wall: 1, void: 1, brick: 1, exit: 1, cavewall: 1 };
+  var WALL_LINES = [
+    "That's a wall.",
+    'Yup, still a wall.',
+    'Still a wall.',
+    'The wall has not changed its mind.',
+    "Despite how hard you try, it's still a wall.",
+    'The wall is flattered by all the attention.',
+    'Fun fact: this wall has never moved. Not once.',
+    'The wall would like some personal space.',
+    'Breaking news: wall remains a wall.',
+    'WALL-ITY CHECK: 100% wall.'
+  ];
+  var WALL_LATER = [
+    "You can't farm aura from a wall. ...Or can you? (No.)",
+    "Comet says: buddy, that's a wall.",
+    'The wall is starting to think you like it.',
+    "If walls could talk, this one would say 'please stop.'",
+    'You have clicked this wall more than anyone in history.',
+    'Plot twist: it was a wall the whole time.'
+  ];
+  function wallJoke(tx, ty) {
+    var line;
+    if (wallClicks < WALL_LINES.length) line = WALL_LINES[wallClicks];
+    else if (wallClicks === WALL_LINES.length && !S.flags.wallAura) {
+      line = 'Okay, okay. The wall gives you 1 AURA for trying.';
+      S.flags.wallAura = true;
+      addAura(1, 'WALL AURA?!');
+    } else line = WALL_LATER[(wallClicks - WALL_LINES.length) % WALL_LATER.length];
+    wallClicks++;
+    wallSay = { text: line, x: tx * TS + 8, y: ty * TS, t: 0 };
+    G.Audio.sfx('locked');
+  }
+  function drawWallSay(cam) {
+    if (!wallSay) return;
+    var lines = wrap(wallSay.text, 26);
+    var w = 0;
+    lines.forEach(function (l) { w = Math.max(w, l.length * 8); });
+    w += 14;
+    var h = lines.length * 11 + 9;
+    var bx = Math.round(Math.max(4, Math.min(SW - w - 4, wallSay.x - cam.x - w / 2)));
+    var by = Math.round(wallSay.y - cam.y - h - 4);
+    if (by < 4) by = Math.round(wallSay.y - cam.y + 20);
+    ctx.globalAlpha = Math.min(1, (2.6 - wallSay.t) * 3);
+    panel(ctx, bx, by, w, h);
+    lines.forEach(function (l, i) { text(ctx, l, bx + 7, by + 6 + i * 11, 8, '#ffffff', 'left'); });
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- the Santa Skeleton (Mr. Richards' room, click any desk) -----------
+  var DESKS = { deskS: 1, deskTL: 1, deskTR: 1, deskTLV: 1, deskTRV: 1, kidney: 1, kidneyL: 1, kidneyM: 1, kidneyR: 1, table: 1 };
+  function santaSkeleton(tx, ty) {
+    if (santa || dlg) return;
+    autoWalk = null;
+    santa = { x: tx * TS, y: ty * TS, t: 0, sink: -1 };
+    G.Audio.sfx('secret');
+  }
+  // runs every frame (from update): pop up, then talk, then sink away
+  function updateEggs(dt) {
+    if (wallSay) { wallSay.t += dt; if (wallSay.t > 2.6) wallSay = null; }
+    if (!santa) return;
+    santa.t += dt;
+    if (santa.sink >= 0 && santa.t - santa.sink > 0.5) { santa = null; return; }
+    if (santa.asked || santa.t < 0.7) return;
+    santa.asked = true;
+    var first = !S.flags.santa;
+    {
+      say('SANTA SKELETON', first ? [
+        'HO HO HO! You found me!',
+        "I'm the SANTA SKELETON. I live under Mr. Richards' desks. It's very cozy.",
+        "I'm not spooky, I'm just a little bony. Here, have some aura!"
+      ] : [
+        ['HO HO HO! Still here!', 'Did you bring cookies? I have no stomach, but I still love cookies.', 'HO HO HO! I am feeling... HUMERUS today!'][wallClicks % 3]
+      ], function () {
+        if (first) { S.flags.santa = true; addAura(20, 'EASTER EGG!'); }
+        if (santa) santa.sink = santa.t;
+      });
+    }
+  }
+  function drawSanta(cam) {
+    if (!santa) return;
+    var rise = Math.min(1, santa.t / 0.5);
+    if (santa.sink >= 0) {
+      rise = Math.max(0, 1 - (santa.t - santa.sink) / 0.5);
+      if (rise <= 0) return;
+    }
+    var x = Math.round(santa.x - cam.x), base = Math.round(santa.y - cam.y + 6);
+    var y = base - Math.round(rise * 26);
+    var wave = Math.floor(santa.t * 4) % 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - 12, base - 60, 40, 60);   // he pops up from behind the desk
+    ctx.clip();
+    // santa hat
+    ctx.fillStyle = '#e8322c'; ctx.fillRect(x + 3, y - 4, 10, 4); ctx.fillRect(x + 6, y - 7, 7, 3); ctx.fillRect(x + 11, y - 9, 3, 3);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x + 2, y, 12, 2); ctx.fillRect(x + 13, y - 11, 3, 3);
+    // skull
+    ctx.fillStyle = '#f4f1e6'; ctx.fillRect(x + 3, y + 2, 10, 8); ctx.fillRect(x + 4, y + 10, 8, 2);
+    ctx.fillStyle = '#1c1c26'; ctx.fillRect(x + 5, y + 4, 2, 3); ctx.fillRect(x + 9, y + 4, 2, 3); ctx.fillRect(x + 7, y + 7, 2, 1);
+    // big white beard, with a smile peeking through
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x + 3, y + 9, 10, 4); ctx.fillRect(x + 4, y + 13, 8, 2); ctx.fillRect(x + 6, y + 15, 4, 1);
+    ctx.fillStyle = '#1c1c26'; ctx.fillRect(x + 6, y + 10, 4, 1);
+    // red coat with a bony ribcage showing
+    ctx.fillStyle = '#c43a3a'; ctx.fillRect(x + 2, y + 15, 12, 10);
+    ctx.fillStyle = '#f4f1e6'; ctx.fillRect(x + 6, y + 16, 4, 1); ctx.fillRect(x + 5, y + 18, 6, 1); ctx.fillRect(x + 6, y + 20, 4, 1);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x + 2, y + 23, 12, 2);
+    // one bony arm waving hello
+    ctx.fillStyle = '#f4f1e6';
+    ctx.fillRect(x, y + 16, 2, 6);
+    if (wave) { ctx.fillRect(x + 14, y + 10, 2, 7); ctx.fillRect(x + 15, y + 8, 2, 2); }
+    else { ctx.fillRect(x + 14, y + 12, 2, 5); ctx.fillRect(x + 16, y + 10, 2, 3); }
+    ctx.restore();
+    if (rise >= 1 && santa.sink < 0 && Math.floor(santa.t * 3) % 2) text(ctx, 'HO HO HO!', x + 8, y - 24, 7, '#ffe36a');
+  }
+
   // ---- drawing ------------------------------------------------------------
   function cameraPos() {
     var m = map();
@@ -1346,10 +1471,19 @@ var G = window.G = window.G || {};
       return st.options && st.options.some(function (o) { return o.map === hall; });
     });
   }
-  function drawArrowAt(x, y, angle) {
+  function drawArrowAt(x, y, angle, scale) {
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     ctx.rotate(angle);
+    if (scale && scale !== 1) {
+      ctx.scale(scale, scale);
+      // a dark rim so the big arrow stands out from the gold aura glow
+      ctx.fillStyle = '#10142a';
+      ctx.beginPath();
+      ctx.moveTo(11, 0); ctx.lineTo(-4, -9); ctx.lineTo(-4, -3.8); ctx.lineTo(-10.5, -3.8);
+      ctx.lineTo(-10.5, 3.8); ctx.lineTo(-4, 3.8); ctx.lineTo(-4, 9); ctx.closePath();
+      ctx.fill();
+    }
     ctx.fillStyle = '#1e7a3c';
     ctx.beginPath();
     ctx.moveTo(9, 0); ctx.lineTo(-3, -7); ctx.lineTo(-3, -2.5); ctx.lineTo(-9, -2.5);
@@ -1363,19 +1497,32 @@ var G = window.G = window.G || {};
     ctx.restore();
   }
   function drawGuideArrow(cam) {
-    if (dlg || transition || doorAnim) return;
+    if (dlg || transition || doorAnim || santa) return;
     var t = guideTargetPos();
     if (!t) return;
+    // the last trip of the game (full meter, off to Mrs. Walker) gets a
+    // BIG labeled arrow: the normal one gets lost in the gold aura glow
+    var big = S.aura >= MAX_AURA && !S.flags.ended;
+    var sc = big ? 1.9 : 1, reach = big ? 38 : 22;
     var px = player.x + 8, py = player.y + 8;
     var dx = t.x - px, dy = t.y - py;
-    if (Math.hypot(dx, dy) < 56) {
+    var ax, ay;
+    if (Math.hypot(dx, dy) < (big ? 70 : 56)) {
       // close: hover over the target and point down at it
-      drawArrowAt(t.x - cam.x, t.y - 30 - cam.y + Math.sin(clock * 5.5) * 2.5, Math.PI / 2);
+      ax = t.x - cam.x; ay = t.y - (big ? 40 : 30) - cam.y + Math.sin(clock * 5.5) * 2.5;
+      drawArrowAt(ax, ay, Math.PI / 2, sc);
     } else {
       // far: float in front of the player, aimed at the target
       var a = Math.atan2(dy, dx);
-      var pulse = Math.sin(clock * 5) * 2;
-      drawArrowAt(px + Math.cos(a) * (22 + pulse) - cam.x, py + Math.sin(a) * (22 + pulse) - cam.y - 4, a);
+      var pulse = Math.sin(clock * 5) * (big ? 3 : 2);
+      ax = px + Math.cos(a) * (reach + pulse) - cam.x;
+      ay = py + Math.sin(a) * (reach + pulse) - cam.y - 4;
+      drawArrowAt(ax, ay, a, sc);
+    }
+    if (big) {
+      var lx = Math.max(44, Math.min(SW - 44, ax));
+      panel(ctx, Math.round(lx - 42), Math.round(ay - 34), 84, 15);
+      text(ctx, 'MRS. WALKER', lx, Math.round(ay - 30), 7, '#ffe36a');
     }
   }
 
@@ -1550,7 +1697,9 @@ var G = window.G = window.G || {};
       for (var i = 0; i < nfl; i++) ctx.fillRect(Math.round(snow[i].x), Math.round(snow[i].y), snow[i].s, snow[i].s);
     }
 
+    drawSanta(cam);
     drawGuideArrow(cam);
+    drawWallSay(cam);
 
     floats.forEach(function (f2) {
       ctx.globalAlpha = Math.min(1, (1.6 - f2.t) * 2);
