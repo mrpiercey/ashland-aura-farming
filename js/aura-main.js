@@ -65,7 +65,7 @@ var G = window.G = window.G || {};
     if (!window.fetch) { board.list = localBoard(); board.status = 'offline'; return; }
     fetch(LB_URL + '/aura/main:runQuery?key=' + LB_KEY, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'top' }], orderBy: [{ field: { fieldPath: 'secs' }, direction: 'ASCENDING' }], limit: 100 } })
+      body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'top' }], orderBy: [{ field: { fieldPath: 'secs' }, direction: 'ASCENDING' }], limit: 500 } })
     }).then(function (r) {
       if (!r.ok) throw new Error('board ' + r.status);
       return r.json();
@@ -86,7 +86,7 @@ var G = window.G = window.G || {};
     var loc = localBoard();
     loc.push(mine);
     loc.sort(function (a, b) { return a.secs - b.secs; });
-    try { localStorage.setItem('aura-board', JSON.stringify(loc.slice(0, 50))); } catch (e) {}
+    try { localStorage.setItem('aura-board', JSON.stringify(loc.slice(0, 500))); } catch (e) {}
     if (!window.fetch) { loadBoard(); return; }
     board.status = 'loading';
     fetch(LB_URL + '/aura/main/top?key=' + LB_KEY, {
@@ -229,6 +229,7 @@ var G = window.G = window.G || {};
 
     if (state === 'title') return updateTitle();
     if (state === 'board') {
+      boardKeys();
       if (G.Input.consumeAction()) { state = 'title'; G.Audio.sfx('blip'); G.Input.clearEdges(); }
       return;
     }
@@ -1060,6 +1061,8 @@ var G = window.G = window.G || {};
       G.Input.pressAction();
       return;
     }
+    // the leaderboard's page buttons
+    if ((state === 'board' || (state === 'ending' && endPhase === 'board')) && boardTapButtons(gx, gy)) return;
     // anywhere else that is not walking around, a tap is the GO button
     if (state !== 'play' || dlg || transition || doorAnim) { G.Input.pressAction(); return; }
     if (gx >= SW) return;   // the aura panel
@@ -1688,7 +1691,7 @@ var G = window.G = window.G || {};
       G.Audio.sfx('good');
       var pick = opts[titleSel];
       if (pick === 'KEEP PLAYING') startGame(loadSave());
-      else if (pick === 'LEADERBOARD') { state = 'board'; board.mine = null; loadBoard(); G.Input.clearEdges(); }
+      else if (pick === 'LEADERBOARD') { state = 'board'; board.mine = null; boardTop = 0; loadBoard(); G.Input.clearEdges(); }
       else { state = 'chars'; charSel = 0; G.Input.clearEdges(); }
     }
   }
@@ -1697,35 +1700,76 @@ var G = window.G = window.G || {};
   }
 
   // the list of fastest times; `y0` is where the heading goes
+  // the top 500, 20 at a time: ranks boardTop+1 .. boardTop+20
+  var BOARD_PAGE = 20;
+  var boardJumped = false;
+  var boardTop = 0;
+  function boardPages() { return Math.max(1, Math.ceil(board.list.length / BOARD_PAGE)); }
+  function boardMyRank() {
+    var list = board.list, mine = board.mine;
+    if (!mine) return -1;
+    for (var r = 0; r < list.length; r++) {
+      if (list[r].initials === mine.initials && list[r].secs === mine.secs) return r;
+    }
+    return -1;
+  }
+  function boardScroll(step) {
+    var maxTop = (boardPages() - 1) * BOARD_PAGE;
+    var nt = Math.max(0, Math.min(maxTop, boardTop + step * BOARD_PAGE));
+    if (nt !== boardTop) { boardTop = nt; G.Audio.sfx('blip'); }
+  }
+  // arrow keys flip pages on any leaderboard screen
+  function boardKeys() {
+    if (G.Input.consumeDir('up') || G.Input.consumeDir('left')) boardScroll(-1);
+    if (G.Input.consumeDir('down') || G.Input.consumeDir('right')) boardScroll(1);
+  }
+  // the little up / down buttons on the right edge (for tapping)
+  var BOARD_BTN = { x: SW + SIDE_W - 30, up: 80, down: 160, r: 14 };
+  function boardTapButtons(gx, gy) {
+    if (Math.abs(gx - BOARD_BTN.x) > 22) return false;
+    if (Math.abs(gy - BOARD_BTN.up) <= 22) { boardScroll(-1); return true; }
+    if (Math.abs(gy - BOARD_BTN.down) <= 22) { boardScroll(1); return true; }
+    return false;
+  }
   function drawBoardList(y0) {
     var W = SW + SIDE_W;
     text(ctx, 'FASTEST AURA FARMERS', W / 2, y0, 12, '#ffe36a');
-    var list = board.list, mine = board.mine, myRank = -1;
-    if (mine) {
-      for (var r = 0; r < list.length; r++) {
-        if (list[r].initials === mine.initials && list[r].secs === mine.secs) { myRank = r; break; }
-      }
-    }
+    var list = board.list, myRank = boardMyRank();
     if (board.status === 'loading') { text(ctx, 'LOADING...', W / 2, y0 + 60, 8, '#ffffff'); return; }
-    if (!list.length) text(ctx, 'NO TIMES YET. BE THE FIRST!', W / 2, y0 + 60, 8, '#ffffff');
-    for (var i = 0; i < Math.min(10, list.length); i++) {
-      var col = i % 2, row = Math.floor(i / 2);
+    if (!list.length) { text(ctx, 'NO TIMES YET. BE THE FIRST!', W / 2, y0 + 60, 8, '#ffffff'); return; }
+    if (boardTop >= list.length) boardTop = 0;
+    // left column: the first 10 of this page, right column: the next 10
+    for (var k = 0; k < BOARD_PAGE; k++) {
+      var i = boardTop + k;
+      if (i >= list.length) break;
+      var col = k < 10 ? 0 : 1, row = k % 10;
       var me = i === myRank;
-      var bx = W / 2 - 150 + col * 160, by = y0 + 24 + row * 16;
-      if (me) { ctx.fillStyle = 'rgba(255,227,106,0.25)'; ctx.fillRect(bx - 4, by - 4, 150, 15); }
+      var bx = W / 2 - 170 + col * 170, by = y0 + 22 + row * 12;
+      if (me) { ctx.fillStyle = 'rgba(255,227,106,0.25)'; ctx.fillRect(bx - 4, by - 3, 158, 12); }
       var c = me ? '#ffe36a' : i < 3 ? '#ffffff' : '#cfe0f5';
-      text(ctx, (i + 1) + '.', bx + 24, by, 8, c, 'right');
-      text(ctx, list[i].initials, bx + 34, by, 8, c, 'left');
-      text(ctx, fmtTime(list[i].secs), bx + 140, by, 8, c, 'right');
+      text(ctx, (i + 1) + '.', bx + 32, by, 8, c, 'right');
+      text(ctx, list[i].initials, bx + 42, by, 8, c, 'left');
+      text(ctx, fmtTime(list[i].secs), bx + 148, by, 8, c, 'right');
     }
-    if (mine && myRank >= 10) text(ctx, 'YOU ARE NUMBER ' + (myRank + 1) + ':  ' + mine.initials + '  ' + fmtTime(mine.secs), W / 2, y0 + 108, 8, '#ffe36a');
-    if (board.status === 'offline') text(ctx, '(NO INTERNET: TIMES FROM THIS COMPUTER)', W / 2, y0 + 122, 7, '#aab4d8');
+    var last = Math.min(list.length, boardTop + BOARD_PAGE);
+    text(ctx, (boardTop + 1) + '-' + last + ' OF ' + list.length, W / 2, y0 + 138, 7, '#aab4d8');
+    if (list.length > BOARD_PAGE) {
+      // page buttons: dim when there is nowhere further to go
+      var canUp = boardTop > 0, canDown = last < list.length;
+      [['up', BOARD_BTN.up, canUp], ['down', BOARD_BTN.down, canDown]].forEach(function (b) {
+        ctx.fillStyle = b[2] ? 'rgba(16,20,48,0.9)' : 'rgba(16,20,48,0.4)';
+        ctx.fillRect(BOARD_BTN.x - BOARD_BTN.r, b[1] - BOARD_BTN.r, BOARD_BTN.r * 2, BOARD_BTN.r * 2);
+        A.drawArrow(ctx, b[0], BOARD_BTN.x, b[1], 8, b[2] ? '#ffe36a' : '#4a5070');
+      });
+      text(ctx, 'UP / DOWN: MORE', W / 2, y0 + 160, 7, '#7fd4ff');
+    }
+    if (board.status === 'offline') text(ctx, '(NO INTERNET: TIMES FROM THIS COMPUTER)', W / 2, y0 + 149, 7, '#aab4d8');
   }
   function drawBoard() {
     var W = SW + SIDE_W;
     drawNight();
-    drawBoardList(40);
-    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO GO BACK', W / 2, 200, 8, '#7fd4ff');
+    drawBoardList(24);
+    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO GO BACK', W / 2, 214, 8, '#7fd4ff');
     drawSnowAll();
   }
 
@@ -1737,7 +1781,7 @@ var G = window.G = window.G || {};
     if (endPhase === 'show') {
       if (endT > 2.5 && G.Input.consumeAction()) {
         G.Input.clearEdges();
-        if (S.flags.scored) { endPhase = 'board'; loadBoard(); }
+        if (S.flags.scored) { endPhase = 'board'; boardJumped = false; loadBoard(); }
         else { endPhase = 'enter'; G.Input.setTextMode(true); }
         endT = 0;
       }
@@ -1768,10 +1812,19 @@ var G = window.G = window.G || {};
           submitScore(ini, Math.floor(S.time));
           G.Audio.sfx('fanfare');
           endPhase = 'board';
+          boardJumped = false;
           endT = 0;
         }
       }
-    } else if (endT > 1 && G.Input.consumeAction()) {
+    } else {
+      if (!boardJumped && board.status !== 'loading') {
+        // the board just arrived: open it on the page with your time
+        boardJumped = true;
+        var mr = boardMyRank();
+        boardTop = mr > 0 ? Math.floor(mr / BOARD_PAGE) * BOARD_PAGE : 0;
+      }
+      boardKeys();
+      if (!(endT > 1 && G.Input.consumeAction())) return;
       state = 'play';
       G.Audio.music('school');
       say('COMET', ['You did it! MAXIMUM AURA in ' + fmtTime(S.time) + '!', 'You can keep exploring as long as you want. There might still be cats, light bulbs and hidden stuff out there!']);
@@ -1830,9 +1883,9 @@ var G = window.G = window.G || {};
     var W = SW + SIDE_W;
     drawNight();
     if (endPhase === 'board') {
-      text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 16, 12, '#ffffff');
-      drawBoardList(44);
-      if (endT > 1 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO KEEP EXPLORING', W / 2, 210, 8, '#7fd4ff');
+      text(ctx, 'YOUR TIME: ' + fmtTime(S.time), W / 2, 6, 10, '#ffffff');
+      drawBoardList(26);
+      if (endT > 1 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS ENTER TO KEEP EXPLORING', W / 2, 220, 8, '#7fd4ff');
       ctx.save(); ctx.scale(W / SW, 1); drawSparks(); ctx.restore();
       drawSnowAll();
       return;

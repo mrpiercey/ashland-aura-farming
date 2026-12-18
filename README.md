@@ -21,7 +21,7 @@ in a browser. Works with a keyboard or a touch screen.
 
 A yellow arrow points toward the next task (students can still go anywhere). A clock
 runs until they tell Mrs. Walker; then they enter 3 initials and their time goes on the
-leaderboard, which is also on the title screen. Blocked initials are listed in `BLOCKED`
+leaderboard (the top 500, 20 per page), which is also on the title screen. Blocked initials are listed in `BLOCKED`
 in `js/aura-main.js` and again in the Firestore rules (kept in the whereswaldo repo,
 because both games share the `ashlandthegame` Firebase project).
 
