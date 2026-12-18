@@ -63,12 +63,14 @@ var G = window.G = window.G || {};
         mute.blur();
       });
     }
-    // a click or tap on the game itself counts as the GO button
+    // a click or tap on the game: the main game decides what it means
+    // (walk there, talk to someone, or just press GO)
     var cv = document.getElementById('game');
     cv.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       G.Audio.unlock();
-      actionPressed = true;
+      if (G.onCanvasTap) G.onCanvasTap(e);
+      else actionPressed = true;
     }, { passive: false });
 
     var isTouch = ('ontouchstart' in window) ||
@@ -164,6 +166,7 @@ var G = window.G = window.G || {};
       actionPressed = false;
       return v;
     },
+    pressAction: function () { actionPressed = true; },
     consumeDir: function (dir) {
       var v = dirPressed[dir];
       dirPressed[dir] = false;

@@ -17,6 +17,7 @@ in a browser. Works with a keyboard or a touch screen.
 | GO (talk, pick, throw) | Space or Enter |
 | Run | Hold Shift |
 | Sound on/off | M or the music-note button |
+| Walk somewhere / talk to someone | Click or tap them. The player walks over and starts talking. |
 
 A yellow arrow points toward the next task (students can still go anywhere). A clock
 runs until they tell Mrs. Walker; then they enter 3 initials and their time goes on the

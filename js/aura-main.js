@@ -38,6 +38,7 @@ var G = window.G = window.G || {};
   var volcanoArt = null;
   var blobs = [];              // cocoa and marshmallows flying out of the volcano
   var titleSel = 0, charSel = 0, hintIdx = 0;
+  var autoWalk = null;         // click-to-walk: {path, i, target}
   var endT = 0, endPhase = 'show';
   var initials = ['A', 'A', 'A'], initCur = 0, initMsg = '', initMsgT = 0;
 
@@ -352,6 +353,8 @@ var G = window.G = window.G || {};
     else if (held.right) { dx = 1; player.dir = 'right'; }
     if (held.up) { dy = -1; if (!dx) player.dir = 'up'; }
     else if (held.down) { dy = 1; if (!dx) player.dir = 'down'; }
+    if (dx || dy) autoWalk = null;          // the arrow keys always win
+    else if (autoWalk) { updateAutoWalk(dt); return; }
     player.moving = !!(dx || dy);
     if (!player.moving) { player.anim = 0; return; }
     player.anim += dt * (held.run ? 8 : 5);
@@ -505,6 +508,7 @@ var G = window.G = window.G || {};
 
   function warpTo(id, tx, ty, dir, bannerText, sfxName) {
     G.Audio.sfx(sfxName || 'door');
+    autoWalk = null;
     transition = {
       phase: 'out', t: 0,
       onMid: function () {
@@ -596,6 +600,7 @@ var G = window.G = window.G || {};
       var w = wrap(l, 35);
       for (var i = 0; i < w.length; i += 3) pages.push(w.slice(i, i + 3));
     });
+    autoWalk = null;
     dlg = { name: name, pages: pages, i: 0, shown: 0, onDone: onDone, choices: choices, sel: 0, ent: ent };
     G.Input.clearEdges();
   }
@@ -654,6 +659,7 @@ var G = window.G = window.G || {};
         dlg.choices.forEach(function (c) { w = Math.max(w, c.label.length); });
         var cw = w * 8 + 34, ch = dlg.choices.length * 15 + 12;
         var cx = SW - cw - 8, cy = by - ch - 4;
+        dlg.box = { x: cx, y: cy, w: cw, h: ch };
         panel(ctx, cx, cy, cw, ch);
         dlg.choices.forEach(function (c, ci) {
           if (ci === dlg.sel) text(ctx, '>', cx + 9, cy + 9 + ci * 15, 8, '#ffe36a', 'left');
@@ -1000,7 +1006,196 @@ var G = window.G = window.G || {};
     var t = map().get(fx, fy);
     if (t === 'sign') readSign();
     else if (t === 'gdoor') giantDoor();
+    else if (t === 'purple' || t === 'schooldoor') { bumpCool = 0; bump(t); }
   }
+
+  // ---- click or tap: walk somewhere, or walk up to someone and talk -------
+  function onCanvasTap(e) {
+    var r = canvas.getBoundingClientRect();
+    var gx = (e.clientX - r.left) / r.width * canvas.width;
+    var gy = (e.clientY - r.top) / r.height * canvas.height;
+    tapAt(gx, gy);
+  }
+  function tapAt(gx, gy) {
+    // a conversation with choices: tap the one you want
+    if (state === 'play' && dlg && dlg.box) {
+      var b = dlg.box;
+      if (gx >= b.x && gx <= b.x + b.w && gy >= b.y && gy <= b.y + b.h) {
+        dlg.sel = Math.max(0, Math.min(dlg.choices.length - 1, Math.floor((gy - b.y - 5) / 15)));
+        G.Input.pressAction();
+        return;
+      }
+    }
+    // picking a character: tap the one you want (tap it again to go)
+    if (state === 'chars') {
+      var W = SW + SIDE_W, gap = 46, x0 = W / 2 - (CHARS.length - 1) * gap / 2;
+      var i = Math.round((gx - x0) / gap);
+      if (gy > 80 && gy < 175 && i >= 0 && i < CHARS.length) {
+        if (i === charSel) G.Input.pressAction();
+        else { charSel = i; G.Audio.sfx('blip'); }
+        return;
+      }
+    }
+    // title screen: tap a menu line
+    if (state === 'title') {
+      var opts = titleOptions();
+      var row = Math.floor((gy - 165) / 15);
+      if (row >= 0 && row < opts.length) titleSel = row;
+      G.Input.pressAction();
+      return;
+    }
+    // anywhere else that is not walking around, a tap is the GO button
+    if (state !== 'play' || dlg || transition || doorAnim) { G.Input.pressAction(); return; }
+    if (gx >= SW) return;   // the aura panel
+    var cam = cameraPos();
+    clickToWalk(gx + cam.x, gy + cam.y);
+  }
+
+  function clickToWalk(wx, wy) {
+    var m = map();
+    // a character under the click? (a generous box around the sprite)
+    var who = null;
+    (G.World.ents[mapId] || []).forEach(function (e) {
+      if (!visible(e) || e.kind === 'bulb' || e.kind === 'hidden') return;
+      if (wx >= e.px - 3 && wx <= e.px + 19 && wy >= e.py - 18 && wy <= e.py + 18) who = e;
+    });
+    if (who) { startAutoWalk({ kind: 'ent', ent: who }); return; }
+    var tx = Math.floor(wx / TS), ty = Math.floor(wy / TS);
+    if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) return;
+    var t = m.get(tx, ty);
+    var trigger = (m.doors && m.doors[tx + ',' + ty]) || (m.stairs && m.stairs[tx + ',' + ty]);
+    if (isWalk(t) && !trigger && !G.World.isTrigger(t)) {
+      startAutoWalk({ kind: 'tile', x: tx, y: ty, onto: true });
+    } else if (isWalk(t)) {
+      startAutoWalk({ kind: 'tile', x: tx, y: ty, onto: true, goal: true });   // a door: walk in
+    } else if (t === 'gdoor' || t === 'vrock') {
+      // the volcano: head for the Giant Door
+      var gd = m.gdoor;
+      startAutoWalk({ kind: 'tile', x: gd.x + 1, y: gd.y + gd.h - 1, interact: true });
+    } else {
+      startAutoWalk({ kind: 'tile', x: tx, y: ty, interact: true });   // a sign, the front doors...
+    }
+  }
+
+  // shortest route over open tiles; doors and stairs only as the goal itself
+  function findWalkPath(m, tx, ty, adjacent, goalIsTrigger, skipEnt) {
+    var solid = {};
+    (G.World.ents[mapId] || []).forEach(function (e) {
+      if (e.solid && visible(e) && e !== skipEnt) solid[e.x + ',' + e.y] = 1;
+    });
+    function open(x, y) {
+      if (x < 0 || y < 0 || x >= m.w || y >= m.h) return false;
+      var t = m.get(x, y);
+      if (!isWalk(t) || G.World.isTrigger(t)) return false;
+      if ((m.doors && m.doors[x + ',' + y]) || (m.stairs && m.stairs[x + ',' + y])) return false;
+      return !solid[x + ',' + y];
+    }
+    var goals = {};
+    if (adjacent) {
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        if (open(tx + d[0], ty + d[1])) goals[(tx + d[0]) + ',' + (ty + d[1])] = true;
+      });
+    } else {
+      if (!goalIsTrigger && !open(tx, ty)) return null;
+      goals[tx + ',' + ty] = true;
+    }
+    if (!Object.keys(goals).length) return null;
+    var s = playerTile();
+    if (goals[s.x + ',' + s.y]) return [];
+    var q = [[s.x, s.y]], from = {};
+    from[s.x + ',' + s.y] = null;
+    while (q.length) {
+      var cur = q.shift();
+      var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (var i = 0; i < dirs.length; i++) {
+        var nx = cur[0] + dirs[i][0], ny = cur[1] + dirs[i][1];
+        var key = nx + ',' + ny;
+        if (from[key] !== undefined) continue;
+        var isGoal = goals[key];
+        if (!isGoal && !open(nx, ny)) continue;
+        from[key] = cur;
+        if (isGoal) {
+          var path = [[nx, ny]], b = cur;
+          while (b && from[b[0] + ',' + b[1]] !== null) { path.unshift(b); b = from[b[0] + ',' + b[1]]; }
+          return path;
+        }
+        q.push([nx, ny]);
+      }
+    }
+    return null;
+  }
+
+  function startAutoWalk(target) {
+    var m = map();
+    var path = target.kind === 'ent'
+      ? findWalkPath(m, target.ent.x, target.ent.y, true, false, target.ent)
+      : findWalkPath(m, target.x, target.y, !target.onto, target.goal);
+    if (!path) { autoWalk = null; return; }
+    autoWalk = { path: path, i: 0, target: target };
+    if (!path.length) arriveAutoWalk();
+  }
+
+  function arriveAutoWalk() {
+    var t = autoWalk.target;
+    autoWalk = null;
+    var p = playerTile();
+    function face(tx, ty) {
+      var ddx = tx - p.x, ddy = ty - p.y;
+      if ((ddx === 0) === (ddy === 0) || Math.abs(ddx) + Math.abs(ddy) > 2) return false;
+      player.dir = ddx > 0 ? 'right' : ddx < 0 ? 'left' : ddy > 0 ? 'down' : 'up';
+      return true;
+    }
+    if (t.kind === 'ent') {
+      var e = t.ent;
+      if (face(e.x, e.y)) talk(e);
+      else if ((t.tries || 0) < 4) startAutoWalk({ kind: 'ent', ent: e, tries: (t.tries || 0) + 1 });   // a skater glided off: chase
+    } else if (t.interact) {
+      if (face(t.x, t.y)) tryInteract();
+    }
+  }
+
+  function updateAutoWalk(dt) {
+    var speed = (G.Input.held.run ? 76 : 46) * dt;
+    var wp = autoWalk.path[autoWalk.i];
+    var gx = wp[0] * TS, gy = wp[1] * TS - 3;   // feet centered on the tile
+    var moved = false;
+    var ddx = gx - player.x, ddy = gy - player.y;
+    if (Math.abs(ddx) > 0.5) {
+      var sx = Math.sign(ddx) * Math.min(speed, Math.abs(ddx));
+      player.dir = ddx > 0 ? 'right' : 'left';
+      if (boxBlocked(player.x + sx, player.y)) autoWalk = null;
+      else { player.x += sx; moved = true; }
+    } else if (Math.abs(ddy) > 0.5) {
+      var sy = Math.sign(ddy) * Math.min(speed, Math.abs(ddy));
+      player.dir = ddy > 0 ? 'down' : 'up';
+      if (boxBlocked(player.x, player.y + sy)) autoWalk = null;
+      else { player.y += sy; moved = true; }
+    }
+    player.moving = moved;
+    if (moved) player.anim += dt * (G.Input.held.run ? 8 : 5);
+    else if (!autoWalk) { player.anim = 0; return; }
+    if (autoWalk && Math.abs(gx - player.x) <= 0.5 && Math.abs(gy - player.y) <= 0.5) {
+      player.x = gx; player.y = gy;
+      autoWalk.i++;
+      if (autoWalk.i >= autoWalk.path.length) {
+        player.moving = false;
+        player.anim = 0;
+        arriveAutoWalk();
+        return;
+      }
+      // chasing a skater who moved? find a new route
+      if (autoWalk.target.kind === 'ent') {
+        var en = autoWalk.target.ent, last = autoWalk.path[autoWalk.path.length - 1];
+        if (Math.abs(last[0] - en.x) + Math.abs(last[1] - en.y) !== 1) {
+          var tg = autoWalk.target;
+          tg.replans = (tg.replans || 0) + 1;
+          if (tg.replans <= 30) { startAutoWalk(tg); return; }
+        }
+      }
+    }
+    checkTriggers();
+  }
+  G.onCanvasTap = onCanvasTap;
 
   // ---- drawing ------------------------------------------------------------
   function cameraPos() {
@@ -1712,6 +1907,8 @@ var G = window.G = window.G || {};
     teleport: function (id, tx, ty) { mapId = id; player.x = tx * TS; player.y = ty * TS; lastTrigger = null; transition = null; },
     talkTo: function (id) { var e = G.World.find(id); if (e) talk(e); return !!e; },
     give: function (n) { addAura(n, 'TEST'); },
+    tap: tapAt,
+    cam: function () { return cameraPos(); },
     game: function () { return game; },
     save: function () { return S; }
   };
