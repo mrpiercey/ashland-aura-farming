@@ -1,0 +1,1430 @@
+/* Ashland Aura Farming - the main game.
+ *
+ * Walk around the frozen school, finish tasks, fill the AURA METER, then go
+ * tell Mrs. Walker. There is no way to lose.
+ */
+var G = window.G = window.G || {};
+
+(function () {
+  var SW = 320, SH = 240;      // the play area
+  var SIDE_W = 112;            // the AURA panel on the right
+  var TS = 16;
+  var MAX_AURA = 1000;
+  var SAVE_KEY = 'ashland-aura-farming-save-v1';
+  var A = G.Art, text = G.Games.text, panel = G.Games.panel, font = G.Games.font;
+
+  var canvas, ctx;
+  var state = 'title';         // title | chars | play | game | ending
+  var S = null;                // everything that gets saved
+  var player = { x: 0, y: 0, dir: 'down', anim: 0, moving: false };
+  var mapId = 'middle';
+  var playerFrames = null;
+  var frameCache = {};
+  var transition = null;       // {phase, t, onMid}
+  var banner = null;
+  var floats = [];             // "+15 AURA" texts drifting up
+  var sparks = [];             // sparkles
+  var snow = [];
+  var dlg = null;              // the talking box
+  var game = null;             // the battle being played
+  var bumpCool = 0;
+  var lastTrigger = null;
+  var returnPoint = null;
+  var clock = 0;
+  var shownAura = 0;
+  var doorAnim = null;         // the Giant Door sliding open
+  var volcanoArt = null;
+  var blobs = [];              // cocoa and marshmallows flying out of the volcano
+  var titleSel = 0, charSel = 0, hintIdx = 0;
+  var endT = 0;
+
+  var CHARS = [
+    { style: 0, skin: 1, hairColor: 1, outfit: 0 },
+    { style: 1, skin: 6, hairColor: 0, outfit: 6 },
+    { style: 3, skin: 3, hairColor: 4, outfit: 4 },
+    { style: 6, skin: 0, hairColor: 6, outfit: 3 },
+    { style: 4, skin: 8, hairColor: 0, outfit: 9 },
+    { style: 7, skin: 4, hairColor: 2, outfit: 2 },
+    { style: 8, skin: 7, hairColor: 0, outfit: 7 },
+    { style: 2, skin: 2, hairColor: 5, outfit: 8 }
+  ];
+  var charFrames = [];
+
+  function map() { return G.Maps.all[mapId]; }
+  function isWalk(t) { return G.World.isWalk(t); }
+
+  // ---- saving -------------------------------------------------------------
+  function newSave() {
+    return {
+      seed: Math.floor(Math.random() * 1e9), chr: 0, aura: 0, flags: {}, found: {},
+      power: 1, warmth: 3, oops: 0
+    };
+  }
+  function save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
+  }
+  function loadSave() {
+    try {
+      var s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (s && typeof s.seed === 'number' && s.flags && s.found) return s;
+    } catch (e) {}
+    return null;
+  }
+  function count(prefix) {
+    return Object.keys(S.found).filter(function (k) { return k.indexOf(prefix) === 0; }).length;
+  }
+
+  // ---- boot ---------------------------------------------------------------
+  function boot() {
+    canvas = document.getElementById('game');
+    ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    G.Input.init();
+    CHARS.forEach(function (c) { charFrames.push(G.Sprites.make(G.Sprites.cfgFrom(c))); });
+    for (var i = 0; i < 70; i++) {
+      snow.push({ x: Math.random() * SW, y: Math.random() * SH, v: 14 + Math.random() * 26, s: Math.random() < 0.3 ? 2 : 1, w: Math.random() * 6 });
+    }
+    volcanoArt = null;
+    fit();
+    window.addEventListener('resize', fit);
+    titleSel = 0;
+    requestAnimationFrame(loop);
+  }
+
+  function fit() {
+    var w = SW + SIDE_W, h = SH;
+    var portrait = window.innerHeight > window.innerWidth * 1.15;
+    var avail = portrait ? window.innerHeight - 250 : window.innerHeight;
+    var scale = Math.min(window.innerWidth / w, Math.max(1, avail) / h);
+    if (scale >= 2) scale = Math.floor(scale);
+    canvas.style.width = Math.floor(w * scale) + 'px';
+    canvas.style.height = Math.floor(h * scale) + 'px';
+    document.body.classList.toggle('portrait', portrait);
+  }
+
+  function startGame(s) {
+    S = s;
+    G.setupWorld(S.seed);
+    frameCache = {};
+    playerFrames = charFrames[S.chr % charFrames.length];
+    volcanoArt = A.volcano(G.Maps.all.volcano.volcano.w, G.Maps.all.volcano.volcano.h);
+    mapId = 'middle';
+    var sp = G.Maps.all.middle.spawn;
+    player.x = sp.x * TS; player.y = sp.y * TS; player.dir = 'up';
+    shownAura = S.aura;
+    state = 'play';
+    floats = []; sparks = []; dlg = null; game = null; transition = null; doorAnim = null;
+    G.Audio.music('school');
+    showBanner('MIDDLE FLOOR');
+    G.Input.clearEdges();
+    if (!S.flags.intro) {
+      S.flags.intro = true;
+      save();
+      cometIntro();
+    }
+  }
+
+  // ---- loop ---------------------------------------------------------------
+  var lastT = 0;
+  function loop(t) {
+    var dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
+    lastT = t;
+    step(dt);
+    requestAnimationFrame(loop);
+  }
+  function step(dt) {
+    update(dt);
+    draw();
+  }
+
+  function update(dt) {
+    clock += dt;
+    bumpCool -= dt;
+    snow.forEach(function (f) {
+      f.y += f.v * dt;
+      f.x += Math.sin(clock * 1.3 + f.w) * 8 * dt;
+      if (f.y > SH) { f.y = -3; f.x = Math.random() * SW; }
+    });
+    floats = floats.filter(function (f) { f.t += dt; return f.t < 1.6; });
+    sparks = sparks.filter(function (p) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt; return p.t < p.life; });
+    if (S) shownAura += (S.aura - shownAura) * Math.min(1, dt * 4);
+    if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+
+    if (state === 'title') return updateTitle();
+    if (state === 'chars') return updateChars();
+    if (state === 'ending') {
+      endT += dt;
+      if (Math.random() < 0.5) burst(Math.random() * SW, Math.random() * 120, 3, true);
+      if (endT > 2.5 && G.Input.consumeAction()) {
+        state = 'play';
+        G.Audio.music('school');
+        say('COMET', ['You did it! MAXIMUM AURA!', 'You can keep exploring as long as you want. There might still be cats, light bulbs and hidden stuff out there!']);
+      }
+      return;
+    }
+    if (state === 'game') {
+      if (game) game.update(dt);
+      return;
+    }
+
+    // ---- exploring the school ----------------------------------------------
+    if (transition) {
+      transition.t += dt * 2.8;
+      if (transition.phase === 'out' && transition.t >= 1) {
+        transition.onMid();
+        transition.phase = 'in';
+        transition.t = 0;
+      } else if (transition.phase === 'in' && transition.t >= 1) {
+        transition = null;
+      }
+      return;
+    }
+    updateEnts(dt);
+    updateVolcano(dt);
+    if (doorAnim) {
+      doorAnim.t += dt;
+      if (doorAnim.t >= 1.8) { var cb = doorAnim.cb; doorAnim = null; cb(); }
+      return;
+    }
+    if (dlg) { updateDialogue(dt); return; }
+    movePlayer(dt);
+    if (transition || dlg) return;
+    checkPickups();
+    if (G.Input.consumeAction()) tryInteract();
+  }
+
+  // ---- the people and things in the world ---------------------------------
+  function visible(e) {
+    if (e.kind === 'bulb' || e.kind === 'hidden' || e.kind === 'cat') return !S.found[e.id];
+    if (e.role === 'flurry') return !!S.flags.frenzy;
+    if (e.kind === 'richards') return !!S.flags.boss;
+    return true;
+  }
+  function framesFor(e) {
+    if (frameCache[e.id]) return frameCache[e.id];
+    var f;
+    if (e.kind === 'comet') f = A.comet();
+    else if (e.kind === 'walker') f = G.Sprites.makeAdult(G.TEACHERS['m-walker'].sprite);
+    else if (e.kind === 'sus') f = A.susGuy();
+    else if (e.kind === 'jerry') f = A.jerry();
+    else if (e.kind === 'elf') f = A.elf(e.look || 0, e.hat, e.shirt);
+    else if (e.kind === 'skater') f = A.skater(e.look || 0);
+    else if (e.kind === 'richards') f = A.richards();
+    else if (e.kind === 'cat') f = A.cat(e.look || 0);
+    frameCache[e.id] = f;
+    return f;
+  }
+
+  function updateEnts(dt) {
+    var m = map();
+    (G.World.ents[mapId] || []).forEach(function (e) {
+      if (e.kind !== 'skater') return;
+      if (e.trick > 0) { e.trick -= dt; return; }
+      if (dlg && dlg.ent === e) return;
+      var dx = e.axis === 'x' ? e.sign : 0, dy = e.axis === 'y' ? e.sign : 0;
+      var nx = e.px + dx * 52 * dt, ny = e.py + dy * 52 * dt;
+      // look one tile ahead of the leading edge
+      var ax = Math.floor((nx + 8 + dx * 9) / TS), ay = Math.floor((ny + 8 + dy * 9) / TS);
+      var t = m.get(ax, ay);
+      if (!isWalk(t) || G.World.isTrigger(t)) {
+        e.sign = -e.sign;
+      } else {
+        e.px = nx; e.py = ny;
+        e.x = Math.floor((e.px + 8) / TS); e.y = Math.floor((e.py + 8) / TS);
+      }
+      e.dir = e.axis === 'x' ? (e.sign > 0 ? 'right' : 'left') : (e.sign > 0 ? 'down' : 'up');
+    });
+  }
+
+  function updateVolcano(dt) {
+    if (mapId !== 'volcano') { blobs.length = 0; return; }
+    var v = map().volcano;
+    if (Math.random() < dt * 9) {
+      blobs.push({
+        x: (v.x + v.w / 2) * TS + (Math.random() - 0.5) * 30, y: v.y * TS + 20,
+        vx: (Math.random() - 0.5) * 70, vy: -70 - Math.random() * 80, t: 0,
+        mallow: Math.random() < 0.35
+      });
+    }
+    blobs = blobs.filter(function (b) {
+      b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 150 * dt;
+      return b.t < 1.5;
+    });
+  }
+
+  // ---- collision and walking (same feel as Ashland the Game) --------------
+  function solidAt(px, py) {
+    var m = map();
+    var tx = Math.floor(px / TS), ty = Math.floor(py / TS);
+    var t = m.get(tx, ty);
+    if (!isWalk(t)) return t || 'void';
+    var list = G.World.ents[mapId] || [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e.solid || !visible(e)) continue;
+      if (px >= e.px && px < e.px + TS && py >= e.py && py < e.py + TS) return 'npc';
+    }
+    return null;
+  }
+  function boxBlocked(x, y) {
+    var pts = [[x + 2, y + 7], [x + 13, y + 7], [x + 2, y + 15], [x + 13, y + 15]];
+    for (var i = 0; i < pts.length; i++) {
+      var s = solidAt(pts[i][0], pts[i][1]);
+      if (s) return s;
+    }
+    return null;
+  }
+  function findNudge(test) {
+    for (var off = 1; off <= 7; off++) {
+      if (!test(off)) return off;
+      if (!test(-off)) return -off;
+    }
+    return null;
+  }
+
+  function movePlayer(dt) {
+    var held = G.Input.held;
+    var speed = (held.run ? 150 : 92) * dt;
+    var dx = 0, dy = 0;
+    if (held.left) { dx = -1; player.dir = 'left'; }
+    else if (held.right) { dx = 1; player.dir = 'right'; }
+    if (held.up) { dy = -1; if (!dx) player.dir = 'up'; }
+    else if (held.down) { dy = 1; if (!dx) player.dir = 'down'; }
+    player.moving = !!(dx || dy);
+    if (!player.moving) { player.anim = 0; return; }
+    player.anim += dt * (held.run ? 11 : 7);
+    if (dx && dy) { dx *= 0.72; dy *= 0.72; }
+
+    if (dx) {
+      var nx = player.x + dx * speed;
+      var bx = boxBlocked(nx, player.y);
+      if (bx) {
+        var ny0 = findNudge(function (off) { return boxBlocked(nx, player.y + off); });
+        if (ny0 !== null) player.y += Math.sign(ny0) * Math.min(Math.abs(ny0), speed);
+        else bump(bx);
+      } else player.x = nx;
+    }
+    if (dy && !transition && !dlg) {
+      var ny = player.y + dy * speed;
+      var by = boxBlocked(player.x, ny);
+      if (by) {
+        var nx0 = findNudge(function (off) { return boxBlocked(player.x + off, ny); });
+        if (nx0 !== null) player.x += Math.sign(nx0) * Math.min(Math.abs(nx0), speed);
+        else bump(by);
+      } else player.y = ny;
+    }
+    if (!transition && !dlg) checkTriggers();
+  }
+
+  function playerTile() {
+    return { x: Math.floor((player.x + 8) / TS), y: Math.floor((player.y + 11) / TS) };
+  }
+
+  function bump(t) {
+    if (bumpCool > 0 || dlg || transition) return;
+    if (t === 'purple') {
+      bumpCool = 1.5;
+      var pt = playerTile();
+      var nearFront = false;
+      Object.keys(G.World.frontKeys).forEach(function (k) {
+        var xy = k.split(',');
+        if (Math.abs(xy[0] - pt.x) <= 2 && Math.abs(xy[1] - pt.y) <= 2) nearFront = true;
+      });
+      if (nearFront && mapId === 'middle') {
+        var sp = G.Maps.all.volcano.spawn;
+        warpTo('volcano', sp.x, sp.y, 'down', 'MOUNT COCOA', 'door');
+      } else {
+        G.Audio.sfx('locked');
+        say(null, ['These doors are snowed shut! The way out to MOUNT COCOA is through the FRONT DOORS on the middle floor.']);
+      }
+    } else if (t === 'schooldoor') {
+      bumpCool = 1.5;
+      var b = G.World.backIn;
+      warpTo('middle', b.x, b.y, 'up', 'MIDDLE FLOOR', 'door');
+    } else if (t === 'gdoor') {
+      bumpCool = 1.5;
+      giantDoor();
+    } else if (t === 'sign') {
+      bumpCool = 2;
+      readSign();
+    }
+  }
+
+  function readSign() {
+    say(null, ['MOUNT COCOA: the only volcano in the world that erupts HOT COCOA. (Watch out for flying marshmallows.)', 'The GIANT DOOR is on the far side of the mountain. Follow the path around.']);
+  }
+
+  // ---- doors and stairs ---------------------------------------------------
+  function checkTriggers() {
+    var m = map();
+    var pt = playerTile();
+    var key = pt.x + ',' + pt.y;
+    var door = m.doors && m.doors[key];
+    var st = m.stairs && m.stairs[key];
+    if (!door && !st) { lastTrigger = null; return; }
+    if (key === lastTrigger) return;
+    lastTrigger = key;
+    if (door) enterRoom(door.roomId, door.exitIndex);
+    else if (st.passTo) warpTo(mapId, st.passTo.x, st.passTo.y, player.dir, m.name, 'door');
+    else if (st.goRoom) goCustomDoor(st.goRoom, st.pairIndex);
+    else if (st.exit) leaveRoom(st.roomId, st.exitIndex);
+    else if (st.options) takeStairs(st);
+  }
+
+  function rememberReturn() {
+    var pt = playerTile();
+    returnPoint = { map: mapId, x: pt.x, y: pt.y };
+  }
+  function goCustomDoor(targetId, pairIndex) {
+    if (targetId === '_back') {
+      var rp = returnPoint || { map: 'middle', x: G.Maps.all.middle.spawn.x, y: G.Maps.all.middle.spawn.y };
+      warpTo(rp.map, rp.x, rp.y, 'down', G.Maps.all[rp.map].name, 'door');
+      return;
+    }
+    var tm = G.Maps.all[targetId];
+    if (!tm) return;
+    if (tm.isHall) {
+      rememberReturn();
+      warpTo(targetId, tm.spawn.x, tm.spawn.y, tm.spawn.dir, tm.name, 'door');
+    } else {
+      enterRoom(targetId, pairIndex || 0);
+    }
+  }
+  function enterRoom(roomId, exitIndex) {
+    if (roomId === 'm-eagles') {
+      if (bumpCool <= 0) {
+        bumpCool = 2;
+        G.Audio.sfx('locked');
+        say(null, ["That's the bookkeeper's office. Students aren't allowed in there, even on a snow day!"]);
+      }
+      return;
+    }
+    var entry = G.Maps.entries[roomId + ':' + exitIndex] || G.Maps.entries[roomId + ':0'];
+    if (!entry) return;
+    rememberReturn();
+    warpTo(entry.map, entry.x, entry.y, entry.dir, G.Maps.all[roomId].name, 'door');
+  }
+  function leaveRoom(roomId, exitIndex) {
+    var R = G.Maps.returns;
+    var ret = R[roomId + ':' + exitIndex] || R[roomId + ':0'];
+    if (!ret) {
+      var any = Object.keys(R).filter(function (k) { return k.indexOf(roomId + ':') === 0; })[0];
+      if (any) ret = R[any];
+    }
+    if (!ret && returnPoint && returnPoint.map !== mapId) ret = returnPoint;
+    if (!ret) { var sp = G.Maps.all.middle.spawn; ret = { map: 'middle', x: sp.x, y: sp.y, dir: sp.dir }; }
+    warpTo(ret.map, ret.x, ret.y, ret.dir || 'down', G.Maps.all[ret.map].name, 'door');
+  }
+  function takeStairs(st) {
+    G.Audio.sfx('door');
+    var choices = st.options.map(function (o) {
+      return { label: o.label, cb: function () { warpTo(o.map, o.x, o.y, o.dir, o.label, 'stairs'); } };
+    });
+    choices.push({ label: 'STAY HERE', cb: function () {} });
+    say(null, ['You push open the heavy stairwell doors. Where do you want to go?'], null, choices);
+  }
+
+  function findOpenNear(tx, ty) {
+    var m = map(), queue = [[tx, ty]], seen = {}, best = null;
+    while (queue.length) {
+      var c = queue.shift();
+      var k = c[0] + ',' + c[1];
+      if (seen[k] || c[0] < 0 || c[1] < 0 || c[0] >= m.w || c[1] >= m.h) continue;
+      seen[k] = 1;
+      if (Math.abs(c[0] - tx) > 25 || Math.abs(c[1] - ty) > 25) continue;
+      if (!boxBlocked(c[0] * TS, c[1] * TS)) {
+        if (!G.World.isTrigger(m.get(c[0], c[1]))) return { x: c[0], y: c[1] };
+        if (!best) best = { x: c[0], y: c[1] };
+      }
+      queue.push([c[0] + 1, c[1]], [c[0] - 1, c[1]], [c[0], c[1] + 1], [c[0], c[1] - 1]);
+    }
+    return best;
+  }
+
+  function warpTo(id, tx, ty, dir, bannerText, sfxName) {
+    G.Audio.sfx(sfxName || 'door');
+    transition = {
+      phase: 'out', t: 0,
+      onMid: function () {
+        mapId = id;
+        player.x = tx * TS; player.y = ty * TS;
+        player.dir = dir || 'down';
+        player.anim = 0;
+        if (boxBlocked(player.x, player.y)) {
+          var safe = findOpenNear(tx, ty);
+          if (safe) { player.x = safe.x * TS; player.y = safe.y * TS; }
+        }
+        var pt = playerTile();
+        lastTrigger = pt.x + ',' + pt.y;
+        showBanner(bannerText);
+        G.Audio.music(id === 'volcano' ? 'volcano' : 'school');
+      }
+    };
+  }
+  function showBanner(t) { if (t) banner = { text: t, t: 2.4 }; }
+
+  // ---- aura! --------------------------------------------------------------
+  function addAura(n, why) {
+    var before = S.aura;
+    S.aura = Math.min(MAX_AURA, S.aura + n);
+    G.Audio.sfx('aura');
+    floats.push({ text: '+' + n + ' AURA', x: player.x + 8, y: player.y - 14, t: 0, color: '#ffe36a' });
+    if (why) floats.push({ text: why, x: player.x + 8, y: player.y - 26, t: 0, color: '#ffffff' });
+    burstWorld(player.x + 8, player.y, 10);
+    if (before < MAX_AURA && S.aura >= MAX_AURA) {
+      G.Audio.sfx('fanfare');
+      showBanner('MAXIMUM AURA! GO TELL MRS. WALKER!');
+    }
+    save();
+  }
+  function burstWorld(x, y, n) {
+    var cam = cameraPos();
+    burst(x - cam.x, y - cam.y, n);
+  }
+  function burst(x, y, n, rainbow) {
+    var cols = rainbow ? ['#ff5a7a', '#ffe36a', '#7be36a', '#7fd4ff', '#d77bff'] : ['#ffe36a', '#ffffff', '#d77bff'];
+    for (var i = 0; i < n; i++) {
+      sparks.push({
+        x: x, y: y, vx: (Math.random() - 0.5) * 90, vy: -30 - Math.random() * 70, t: 0,
+        life: 0.5 + Math.random() * 0.6, color: cols[Math.floor(Math.random() * cols.length)]
+      });
+    }
+  }
+
+  function checkPickups() {
+    var cx = player.x + 8, cy = player.y + 11;
+    (G.World.ents[mapId] || []).forEach(function (e) {
+      if ((e.kind !== 'bulb' && e.kind !== 'hidden') || S.found[e.id]) return;
+      if (Math.abs(e.px + 8 - cx) > 11 || Math.abs(e.py + 8 - cy) > 11) return;
+      S.found[e.id] = 1;
+      if (e.kind === 'bulb') {
+        G.Audio.sfx('bulb');
+        var n = count('bulb');
+        addAura(15, 'LIGHT BULB ' + n + '/' + G.World.BULB_TOTAL);
+        if (n >= G.World.BULB_TOTAL) say('COMET', ['You found EVERY light bulb! Look at those hallways glow!']);
+      } else {
+        G.Audio.sfx('secret');
+        if (e.what === 'mitten') {
+          S.power++;
+          addAura(15, 'HIDDEN ITEM!');
+          say(null, ['You found a hidden POWER MITTEN!', 'Your snowballs now count for MORE. Snowball power: ' + S.power + '!']);
+        } else {
+          S.warmth++;
+          addAura(15, 'HIDDEN ITEM!');
+          say(null, ['You found a hidden COCOA MUG!', 'You can stay warm longer in snowball battles. Warmth: ' + S.warmth + '!']);
+        }
+      }
+    });
+  }
+
+  // ---- talking ------------------------------------------------------------
+  function wrap(s, max) {
+    var words = s.split(' '), lines = [], cur = '';
+    words.forEach(function (w) {
+      if ((cur + ' ' + w).trim().length > max) { lines.push(cur); cur = w; }
+      else cur = (cur + ' ' + w).trim();
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  // say(name, [lines], onDone, choices). Long lines turn into extra pages.
+  function say(name, lines, onDone, choices, ent) {
+    var pages = [];
+    lines.forEach(function (l) {
+      var w = wrap(l, 35);
+      for (var i = 0; i < w.length; i += 3) pages.push(w.slice(i, i + 3));
+    });
+    dlg = { name: name, pages: pages, i: 0, shown: 0, onDone: onDone, choices: choices, sel: 0, ent: ent };
+    G.Input.clearEdges();
+  }
+  // several people talking in a row: [[name, [lines]], ...]
+  function chain(parts, onDone) {
+    var i = 0;
+    (function next() {
+      if (i >= parts.length) { if (onDone) onDone(); return; }
+      var p = parts[i++];
+      say(p[0], p[1], next);
+    })();
+  }
+
+  function updateDialogue(dt) {
+    var page = dlg.pages[dlg.i];
+    var total = page.join(' ').length;
+    var was = Math.floor(dlg.shown);
+    dlg.shown = Math.min(total, dlg.shown + dt * 70);
+    if (Math.floor(dlg.shown) > was && Math.floor(dlg.shown) % 3 === 0) G.Audio.sfx('blip');
+    var last = dlg.i === dlg.pages.length - 1;
+    var full = dlg.shown >= total;
+    if (last && full && dlg.choices) {
+      if (G.Input.consumeDir('up')) { dlg.sel = (dlg.sel + dlg.choices.length - 1) % dlg.choices.length; G.Audio.sfx('blip'); }
+      if (G.Input.consumeDir('down')) { dlg.sel = (dlg.sel + 1) % dlg.choices.length; G.Audio.sfx('blip'); }
+    }
+    if (!G.Input.consumeAction()) return;
+    if (!full) { dlg.shown = total; return; }
+    if (!last) { dlg.i++; dlg.shown = 0; return; }
+    var d = dlg;
+    dlg = null;
+    G.Input.clearEdges();
+    if (d.choices) d.choices[d.sel].cb();
+    else if (d.onDone) d.onDone();
+  }
+
+  function drawDialogue() {
+    var bx = 4, by = 172, bw = SW - 8, bh = 64;
+    panel(ctx, bx, by, bw, bh);
+    if (dlg.name) {
+      var nw = dlg.name.length * 8 + 12;
+      panel(ctx, bx + 6, by - 13, nw, 16);
+      text(ctx, dlg.name, bx + 12, by - 9, 8, '#ffe36a', 'left');
+    }
+    var page = dlg.pages[dlg.i];
+    var left = Math.floor(dlg.shown);
+    for (var i = 0; i < page.length; i++) {
+      var s = page[i].slice(0, Math.max(0, left));
+      left -= page[i].length + 1;
+      text(ctx, s, bx + 12, by + 11 + i * 15, 8, '#ffffff', 'left');
+    }
+    var total = page.join(' ').length;
+    var last = dlg.i === dlg.pages.length - 1;
+    if (dlg.shown >= total) {
+      if (last && dlg.choices) {
+        var w = 0;
+        dlg.choices.forEach(function (c) { w = Math.max(w, c.label.length); });
+        var cw = w * 8 + 34, ch = dlg.choices.length * 15 + 12;
+        var cx = SW - cw - 8, cy = by - ch - 4;
+        panel(ctx, cx, cy, cw, ch);
+        dlg.choices.forEach(function (c, ci) {
+          if (ci === dlg.sel) text(ctx, '>', cx + 9, cy + 9 + ci * 15, 8, '#ffe36a', 'left');
+          text(ctx, c.label, cx + 22, cy + 9 + ci * 15, 8, ci === dlg.sel ? '#ffe36a' : '#ffffff', 'left');
+        });
+      } else if (Math.floor(clock * 3) % 2) {
+        text(ctx, 'v', bx + bw - 14, by + bh - 14, 8, '#7fd4ff', 'left');
+      }
+    }
+  }
+
+  // ---- who says what ------------------------------------------------------
+  function cometIntro() {
+    say('COMET', [
+      "Hey! I'm COMET, the silver hedgehog. Welcome to ASHLAND AURA FARMING!",
+      'A blizzard froze the whole school. ELVES moved in. And now there is AURA hiding everywhere!',
+      'See the AURA METER on the right? Your job is to fill it ALL the way up.',
+      'Win battles, find cats, grab light bulbs... it ALL gives you aura. And you can never lose. Ever.',
+      'When the meter hits MAXIMUM, go tell MRS. WALKER. Her office is at the far left end of this floor.',
+      'Talk to me any time you want a hint. Now go farm that aura!'
+    ]);
+  }
+
+  // every task that is still open: {short: for the side panel, long: Comet's hint}
+  function openTasks() {
+    var W = G.World, out = [];
+    function where(prefix) {
+      var hit = null;
+      Object.keys(W.ents).forEach(function (mid) {
+        W.ents[mid].forEach(function (e) { if (!hit && e.id.indexOf(prefix) === 0 && !S.found[e.id]) hit = e; });
+      });
+      return hit ? W.placeName(hit.map) : null;
+    }
+    if (S.aura >= MAX_AURA && !S.flags.ended) {
+      return [{ short: 'MAX AURA! GO TELL MRS. WALKER!', long: ['Your aura is at MAXIMUM! Go tell MRS. WALKER! Her office is at the far left end of the MIDDLE FLOOR.'] }];
+    }
+    if (!S.flags.metDill) out.push({ short: 'FIND THE ELVES IN THE GYM', long: ['ELVES took over the GYM! Take any stairs to the LOWER FLOOR.', 'An elf named DILL has a GOLDEN PICKLE down there. You are going to want that pickle.'] });
+    else if (!S.flags.cartwheel) out.push({ short: 'BEAT TWIRL AT CARTWHEELS', long: ['TWIRL THE ELF is in the GYM on the LOWER FLOOR. Beat her in a CARTWHEEL BATTLE!'] });
+    else if (!S.flags.pickle) out.push({ short: 'WIN THE SNOWBALL BATTLE', long: ['Talk to DILL in the GYM. Beat his SNOWBALL SQUAD and the GOLDEN PICKLE is yours!'] });
+    else if (!S.flags.boss) out.push({ short: 'OPEN THE GIANT DOOR', long: ['You have the PICKLE! Go out the FRONT DOORS (the purple doors right here by me) to MOUNT COCOA.', 'The GIANT DOOR is on the far side of the volcano. The pickle is the key!'] });
+    if (!S.flags.lifting) out.push({ short: 'LIFT WITH JERRY III (ROOM 217)', long: ['JERRY THE THIRD is in ROOM 217 on the TOP FLOOR. He wants a WEIGHT LIFTING BATTLE!'] });
+    if (!S.flags.sweets) out.push({ short: 'FIND SUS GUY IN THE CAFETERIA', long: ['The SUPER ULTIMATE SWEETS GUY is in the CAFETERIA on this floor. Go catch some sweets!'] });
+    if (!S.flags.catQuest) out.push({ short: 'VISIT THE LIBRARY', long: ['WHISKERS the elf is in the LIBRARY on the TOP FLOOR. She lost something... six somethings.'] });
+    else if (count('cat') < W.CAT_TOTAL) out.push({ short: 'FIND THE CATS ' + count('cat') + '/' + W.CAT_TOTAL, long: ['My nose says there is a CAT hiding in ' + where('cat') + '!'] });
+    else if (!S.flags.catBonus) out.push({ short: 'TELL WHISKERS YOU FOUND THEM', long: ['You found all six cats! Go tell WHISKERS in the LIBRARY.'] });
+    if (count('bulb') < W.BULB_TOTAL) out.push({ short: 'LIGHT BULBS ' + count('bulb') + '/' + W.BULB_TOTAL, long: ['I spotted a LIGHT BULB in ' + where('bulb') + '. Just walk over it to grab it!'] });
+    if (count('skater') < W.SKATER_TOTAL) out.push({ short: 'TALK TO SKATERS ' + count('skater') + '/' + W.SKATER_TOTAL, long: ['Go talk to the SKATERS zooming around! Each one shares some aura. There are ' + W.SKATER_TOTAL + ' of them.'] });
+    if (count('hidden') < W.HIDDEN_TOTAL) out.push({ short: 'HIDDEN ITEMS ' + count('hidden') + '/' + W.HIDDEN_TOTAL, long: ['There is a HIDDEN ITEM somewhere in ' + where('hidden') + '. Look for a tiny sparkle on the floor!'] });
+    if (!out.length) out.push({ short: 'PLAY BATTLES AGAIN FOR AURA', long: ['You found everything! Play any battle again for a little more aura.'] });
+    return out;
+  }
+
+  function talkComet() {
+    var tasks = openTasks();
+    var t = tasks[hintIdx % tasks.length];
+    hintIdx++;
+    var lines = t.long.slice();
+    if (S.oops > 0 && !S.flags.frenzy && hintIdx % 3 === 0) lines.push('Psst. If you wipe out enough times in battles, something FUN happens. Just saying.');
+    say('COMET', lines);
+  }
+
+  // run a battle; first win pays `first`, every win after pays `again`
+  function playGame(name, flag, first, again, label, after) {
+    state = 'game';
+    G.Audio.music(name === 'boss' ? 'battle' : name === 'sweets' ? 'party' : 'battle');
+    game = G.Games.start(name, { frames: playerFrames, power: S.power, warmth: S.warmth }, function (r) {
+      game = null;
+      state = 'play';
+      G.Audio.music(mapId === 'volcano' ? 'volcano' : 'school');
+      G.Input.clearEdges();
+      S.oops += r.oops || 0;
+      var pay;
+      if (name === 'frenzy') pay = Math.max(5, Math.min(60, r.score * 5));
+      else pay = S.flags[flag] ? again : first;
+      var wasFirst = !S.flags[flag];
+      if (flag) S.flags[flag] = true;
+      addAura(pay, label);
+      var finish = function () {
+        // "if you lose enough, you get to throw snowballs at elves"
+        if (S.oops >= 3 && !S.flags.frenzy) {
+          S.flags.frenzy = true;
+          save();
+          say('COMET', ['Whoa, you wiped out a few times out there. You know what that means?', 'SNOWBALL FRENZY! The elves line up and you get FREE THROWS. They can not throw back!'], function () {
+            playGame('frenzy', null, 0, 0, 'SNOWBALL FRENZY!', function () {
+              say('COMET', ['Want to do that again? FLURRY THE ELF is in the GYM now. Talk to him any time!']);
+            });
+          });
+        }
+      };
+      if (after) after(wasFirst, finish); else finish();
+    });
+  }
+
+  function replayMenu(name, who, line, start) {
+    say(who, [line], null, [
+      { label: 'PLAY AGAIN', cb: start },
+      { label: 'NOT NOW', cb: function () {} }
+    ]);
+  }
+
+  function talk(e) {
+    var W = G.World;
+    if (e.dir !== undefined && e.kind !== 'cat' && e.kind !== 'comet' && e.kind !== 'skater') {
+      e.dir = { up: 'down', down: 'up', left: 'right', right: 'left' }[player.dir];
+    }
+    G.Audio.sfx('blip');
+    switch (e.kind) {
+      case 'comet': talkComet(); break;
+
+      case 'walker':
+        if (S.aura >= MAX_AURA) {
+          say('MRS. WALKER', [
+            'Well, hello there!',
+            'Wait a second... what is that GLOW?',
+            'Your AURA METER is at MAXIMUM! I have never seen anything like it!',
+            'You won every battle with a smile and spread good vibes all over this school.',
+            'I hereby declare you the official AURA FARMER of ASHLAND ELEMENTARY!'
+          ], function () {
+            S.flags.ended = true;
+            save();
+            state = 'ending';
+            endT = 0;
+            G.Audio.music('party');
+            G.Audio.sfx('fanfare');
+          });
+        } else {
+          say('MRS. WALKER', [
+            'Hello! I hear you are farming AURA today. What a great snow day project!',
+            'Your meter is at ' + Math.floor(S.aura / MAX_AURA * 100) + ' percent. Come back and tell me when it reaches MAXIMUM!'
+          ]);
+        }
+        break;
+
+      case 'sus':
+        var sweets = function () {
+          playGame('sweets', 'sweets', 100, 20, 'RAINING SWEETS!', function (first, fin) {
+            say('SUS GUY', first
+              ? ['SWEET catch! Get it? SWEET?', 'Fun fact: when it rains sweets in a snowball battle, catching them charges up your SUPER SONIC SNOWBALLS.']
+              : ['Still raining. Still delicious.'], fin);
+          });
+        };
+        if (!S.flags.sweets) {
+          say('SUS GUY', ['I am the SUPER ULTIMATE SWEETS GUY! You can call me SUS GUY.', 'My super power? I make it RAIN SWEETS. Candy. Donuts. Cupcakes. From the sky!', 'Grab a basket and catch as many as you can!'], sweets);
+        } else replayMenu('sweets', 'SUS GUY', 'Want me to make it rain sweets again?', sweets);
+        break;
+
+      case 'jerry':
+        var lift = function () {
+          playGame('lifting', 'lifting', 100, 20, 'WEIGHT LIFTING!', function (first, fin) {
+            say('JERRY III', first
+              ? ['WHOA. You out-lifted ME? JERRY THE THIRD?', 'My dad, Jerry the Second, is never going to believe this. Respect. Take some aura.']
+              : ['Again?! You have got to show me your workout.'], fin);
+          });
+        };
+        if (!S.flags.lifting) {
+          say('JERRY III', ["Name's JERRY. JERRY THE THIRD.", 'I lift candy cane barbells with GIANT GUMDROPS on them. Nobody in this school can out-lift me.', '...You think YOU can? Okay. WEIGHT LIFTING BATTLE. Right now!'], lift);
+        } else replayMenu('lifting', 'JERRY III', 'Ready for a rematch? I have been practicing.', lift);
+        break;
+
+      case 'cat':
+        S.found[e.id] = 1;
+        G.Audio.sfx('meow');
+        var nc = count('cat');
+        addAura(25, 'CAT ' + nc + '/' + W.CAT_TOTAL);
+        say(e.name, ['Meow!'], function () {
+          say(null, ['You found ' + e.name + ' the cat! (' + nc + ' of ' + W.CAT_TOTAL + ')',
+            nc >= W.CAT_TOTAL ? 'That is ALL of them! Go tell WHISKERS in the LIBRARY.' : e.name + ' trots off to the library to wait for the others.']);
+        });
+        break;
+
+      case 'skater':
+        if (!S.found[e.id]) {
+          S.found[e.id] = 1;
+          e.trick = 1.2;
+          G.Audio.sfx('good');
+          addAura(15, 'SKATER ' + count('skater') + '/' + W.SKATER_TOTAL);
+          say('SKATER', ['Check out this spin! WHOOSH!', 'Your aura is looking good. Here, have some of mine!'], null, null, e);
+        } else {
+          say('SKATER', [['The hallways are the best skating rink EVER.', 'Can not stop. Will not stop. Okay, I stopped.', 'Watch out for the dark blue ice. So slick!'][e.look % 3]], null, null, e);
+        }
+        break;
+
+      case 'richards':
+        replayMenu('boss', 'MR. RICHARDS', 'Ha! That snowball showdown was the best. Want a rematch? I will eat another Super Ultimate Sweet.', bossFight);
+        break;
+
+      case 'elf': talkElf(e); break;
+    }
+  }
+
+  function talkElf(e) {
+    var W = G.World;
+    if (e.role === 'chat') return say('ELF', e.lines);
+    if (e.role === 'squad') {
+      return say('SNOWBALL SQUAD', [S.flags.pickle ? 'Good game! You throw FAST.' : 'We are the SNOWBALL SQUAD. We guard the pickle. With snowballs.']);
+    }
+    if (e.role === 'whiskers') {
+      var nc = count('cat');
+      if (!S.flags.catQuest) {
+        S.flags.catQuest = true;
+        save();
+        return say('WHISKERS', ["Oh no, oh no. I am WHISKERS, the cat-sitter elf. And I lost ALL SIX of my cats!", 'Snowball, Peppermint, Cocoa, Frosty, Mittens and Jingle. They are hiding in rooms all over the school.', 'If you find one, just walk up and say hi. Every cat is worth 25 AURA!']);
+      }
+      if (nc >= W.CAT_TOTAL && !S.flags.catBonus) {
+        S.flags.catBonus = true;
+        addAura(50, 'ALL CATS FOUND!');
+        return say('WHISKERS', ['You found ALL SIX! Snowball, Peppermint, Cocoa, Frosty, Mittens AND Jingle!', 'You are officially a cat hero. Here is a big bonus!']);
+      }
+      if (S.flags.catBonus) return say('WHISKERS', ['All six cats are napping in a sunbeam. Thank you again!']);
+      return say('WHISKERS', ['You found ' + nc + ' of my ' + W.CAT_TOTAL + ' cats so far. Keep looking in the classrooms!', 'COMET has a very good nose. Ask him for a hint!']);
+    }
+    if (e.role === 'twirl') {
+      var cw = function () {
+        playGame('cartwheel', 'cartwheel', 100, 20, 'CARTWHEEL BATTLE!', function (first, fin) {
+          say('TWIRL THE ELF', first
+            ? ['The... room... is... spinning...', 'Okay, you win! You are the CARTWHEEL CHAMPION. Go tell DILL he has to let you fight the SNOWBALL SQUAD.']
+            : ['So... dizzy... again...'], fin);
+        });
+      };
+      if (!S.flags.metDill) return say('TWIRL THE ELF', ['Wheee! I am TWIRL. I do cartwheels ALL day.', 'Looking for the GOLDEN PICKLE? Talk to DILL first. He is the one in the green hat.']);
+      if (!S.flags.cartwheel) return say('TWIRL THE ELF', ['So YOU want the pickle. Then you have to get past ME first.', 'CARTWHEEL BATTLE! Nobody cartwheels better than an elf!'], cw);
+      return replayMenu('cartwheel', 'TWIRL THE ELF', 'Want another CARTWHEEL BATTLE? I think I can beat you this time!', cw);
+    }
+    if (e.role === 'pickle') {
+      var sb = function () {
+        playGame('snowball', 'snowballWin', 100, 20, 'SNOWBALL BATTLE!', function (first, fin) {
+          if (!S.flags.pickle) {
+            S.flags.pickle = true;
+            say(null, ['The whole SNOWBALL SQUAD is rolling in the snow, laughing.', 'DILL is laughing so hard he drops the pickle. You grab it!'], function () {
+              G.Audio.sfx('secret');
+              addAura(50, 'GOLDEN PICKLE!');
+              chain([
+                [null, ['YOU STOLE THE GOLDEN PICKLE!']],
+                ['DILL THE ELF', ['Hey! My pickle!', '...Okay, that was pretty slick. You earned it. Keep it.', 'I hear it opens the GIANT DOOR on MOUNT COCOA. Go out the FRONT DOORS on the middle floor.']]
+              ], fin);
+            });
+          } else {
+            say('DILL THE ELF', ['Good game! My squad wants a rematch any time.'], fin);
+          }
+        });
+      };
+      if (!S.flags.metDill) {
+        S.flags.metDill = true;
+        save();
+        return say('DILL THE ELF', ['Hee hee! I am DILL. Check out my GOLDEN PICKLE. Shiny, right?', 'I found it in the cafeteria. Finders keepers!', 'You want it? Then you have to win TWO battles. First, beat TWIRL in a CARTWHEEL BATTLE. She is right over there.', 'THEN you have to get past my SNOWBALL SQUAD. Good luck!']);
+      }
+      if (!S.flags.cartwheel) return say('DILL THE ELF', ['No cartwheel win, no snowball battle. Go beat TWIRL first!']);
+      if (!S.flags.pickle) return say('DILL THE ELF', ['You beat TWIRL?! Fine. But nobody beats my squad.', 'SNOWBALL SQUAD... GET READY!'], sb);
+      return replayMenu('snowball', 'DILL THE ELF', 'Want another SNOWBALL BATTLE? The squad has been practicing.', sb);
+    }
+    if (e.role === 'flurry') {
+      return say('FLURRY THE ELF', ['SNOWBALL FRENZY! We line up, you throw. We can not throw back. It is our favorite game!'], null, [
+        { label: 'PLAY FRENZY', cb: function () { playGame('frenzy', null, 0, 0, 'SNOWBALL FRENZY!'); } },
+        { label: 'NOT NOW', cb: function () {} }
+      ]);
+    }
+  }
+
+  // ---- the Giant Door and the Giant Elf -----------------------------------
+  function bossFight() {
+    playGame('boss', 'boss', 200, 20, 'GIANT ELF!', function (first, fin) {
+      if (first) {
+        chain([
+          [null, ['The GIANT ELF laughs so hard that he shrinks... and shrinks... and shrinks...']],
+          ['MR. RICHARDS', ['Ha ha ha! Whew! I am regular size again!', 'That was the best snowball showdown EVER. Thank you!', 'You have some serious AURA. Here, take a big pile of mine.']]
+        ], fin);
+      } else {
+        say('MR. RICHARDS', ['Ha ha! You got me again. Good game!'], fin);
+      }
+    });
+  }
+  function bossIntro() {
+    chain([
+      ['???', ['HO HO HO! WHO OPENED MY GIANT DOOR?!']],
+      ['GIANT ELF', ['IT IS I... THE GIANT ELF!', '...Okay, okay. It is me. MR. RICHARDS.', 'I ate ONE of SUS GUY\'s Super Ultimate Sweets and I grew GIANT. Now I am stuck like this!', 'The only cure is LAUGHING. Fill up my JOLLY METER with snowballs and I will shrink back down.', 'Do not hold back. SNOWBALL SHOWDOWN!']]
+    ], bossFight);
+  }
+  function giantDoor() {
+    if (S.flags.boss) {
+      return say(null, ['The GIANT DOOR is wide open. It smells like hot cocoa in there.']);
+    }
+    if (!S.flags.pickle) {
+      G.Audio.sfx('locked');
+      return say(null, ['It is a GIANT DOOR. It will not budge.', 'There is a golden lock on it... with a keyhole shaped like a PICKLE.']);
+    }
+    if (S.flags.doorOpen) return bossIntro();
+    say(null, ['You hold up the GOLDEN PICKLE. It fits the keyhole perfectly!'], function () {
+      G.Audio.sfx('rumble');
+      doorAnim = {
+        t: 0, cb: function () {
+          S.flags.doorOpen = true;
+          save();
+          bossIntro();
+        }
+      };
+    });
+  }
+  function doorOpenAmount() {
+    if (S.flags.doorOpen) return 1;
+    if (doorAnim) return Math.min(1, doorAnim.t / 1.5);
+    return 0;
+  }
+
+  function tryInteract() {
+    var pt = playerTile();
+    var d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[player.dir];
+    var fx = pt.x + d[0], fy = pt.y + d[1];
+    var list = G.World.ents[mapId] || [];
+    var best = null, bd = 26;
+    var cx = player.x + 8 + d[0] * 10, cy = player.y + 9 + d[1] * 10;
+    list.forEach(function (e) {
+      if (!visible(e) || e.kind === 'bulb' || e.kind === 'hidden') return;
+      var dist = Math.abs(e.px + 8 - cx) + Math.abs(e.py + 8 - cy);
+      if (e.x === fx && e.y === fy) dist = 0;
+      if (dist < bd) { bd = dist; best = e; }
+    });
+    if (best) return talk(best);
+    var t = map().get(fx, fy);
+    if (t === 'sign') readSign();
+    else if (t === 'gdoor') giantDoor();
+  }
+
+  // ---- drawing ------------------------------------------------------------
+  function cameraPos() {
+    var m = map();
+    var mw = m.w * TS, mh = m.h * TS;
+    var cx = Math.round(player.x + 8 - SW / 2);
+    var cy = Math.round(player.y + 8 - SH / 2);
+    cx = Math.max(0, Math.min(mw - SW, cx));
+    cy = Math.max(0, Math.min(mh - SH, cy));
+    if (mw < SW) cx = Math.round((mw - SW) / 2);
+    if (mh < SH) cy = Math.round((mh - SH) / 2);
+    return { x: cx, y: cy };
+  }
+
+  // ---- little name plates over every hallway door -------------------------
+  var SHORT = {
+    'm-walker': 'MRS. WALKER', 'm-todd': 'MRS. TODD', 'm-nurse': 'NURSE', 'm-front': 'OFFICE',
+    'm-eagles': 'BOOKKEEPER', 'm-caf': 'CAFETERIA', 'b-dance': 'DANCE', 'b-music': 'MUSIC',
+    't-lib': 'LIBRARY', 'custom-1': 'FAMILY CENTER', 'custom-2': 'MRS. HUBBARD'
+  };
+  function signsFor(m) {
+    if (m._plates) return m._plates;
+    var groups = [];
+    Object.keys(m.stairs).forEach(function (k) {
+      var st = m.stairs[k];
+      if (!st.goRoom || !G.ROOMS[st.goRoom]) return;
+      var xy = k.split(','), x = +xy[0], y = +xy[1];
+      var g = null;
+      groups.forEach(function (o) {
+        if (o.room === st.goRoom && o.tiles.some(function (t) { return Math.abs(t[0] - x) + Math.abs(t[1] - y) <= 1; })) g = o;
+      });
+      if (g) g.tiles.push([x, y]); else groups.push({ room: st.goRoom, tiles: [[x, y]] });
+    });
+    m._plates = groups.map(function (g) {
+      var label = SHORT[g.room] || G.ROOMS[g.room].name.replace('ROOM ', '').split(' - ')[0];
+      var w = label.length * 4 + 5, h = 9;
+      var c = A.cv(w, h);
+      var x = c.getContext('2d');
+      x.fillStyle = '#1f2a5e'; x.fillRect(0, 0, w, h);
+      x.fillStyle = '#f4f9ff'; x.fillRect(1, 1, w - 2, h - 2);
+      G.Tiles.drawTinyText(x, label, 3, 2, '#1f2a5e', 1);
+      var sx = 0, sy = 0, top = Infinity, bot = -Infinity;
+      g.tiles.forEach(function (t) { sx += t[0]; sy += t[1]; top = Math.min(top, t[1]); bot = Math.max(bot, t[1]); });
+      var cx = (sx / g.tiles.length) * TS + 8;
+      // a door in the hall's bottom wall gets its plate underneath; all others on top
+      var hallAbove = isWalk(m.get(g.tiles[0][0], top - 1)) && !G.World.isTrigger(m.get(g.tiles[0][0], top - 1));
+      var py = hallAbove ? bot * TS + TS + 1 : top * TS - h + 1;
+      return { c: c, x: Math.round(cx - w / 2), y: py };
+    });
+    return m._plates;
+  }
+
+  var ALIAS = { vrock: 'snow', gdoor: 'snow' };
+  function tileCanvas(type) {
+    if (ALIAS[type]) type = ALIAS[type];
+    if (type === 'schooldoor') return G.Tiles.get('purple');
+    var own = A.tile(type);
+    if (own) return own;
+    if (type.indexOf('banner:') === 0) return G.Tiles.get(type + ':1');
+    return G.Tiles.get(type);
+  }
+
+  function auraLevel() { return S ? S.aura / MAX_AURA : 0; }
+  function auraColor(k, a) {
+    var c = k >= 1 ? [255, 215, 80] : k > 0.66 ? [255, 120, 210] : k > 0.33 ? [190, 120, 255] : [110, 200, 255];
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+  }
+  // the glow around the player gets bigger as the meter fills
+  function drawAuraGlow(x, y) {
+    var k = auraLevel();
+    if (k <= 0.01) return;
+    var n = 4 + Math.floor(k * 6);
+    for (var i = 0; i < n; i++) {
+      var ph = clock * 5 + i * 1.7;
+      var h = (8 + k * 20) * (0.7 + 0.3 * Math.sin(ph));
+      var ox = Math.sin(i * 2.4 + clock * 2) * (4 + k * 6);
+      ctx.fillStyle = auraColor(k, 0.16 + 0.1 * Math.sin(ph * 1.3));
+      ctx.beginPath();
+      ctx.ellipse(x + ox, y + 6 - h / 2, 3 + k * 4, h / 2 + 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (k >= 1 && Math.random() < 0.3) burst(x + (Math.random() - 0.5) * 16, y - 6, 1, true);
+  }
+
+  function drawWorld() {
+    var m = map();
+    var cam = cameraPos();
+    ctx.fillStyle = '#0b1020';
+    ctx.fillRect(0, 0, SW, SH);
+    var x0 = Math.floor(cam.x / TS), y0 = Math.floor(cam.y / TS);
+    var x1 = Math.ceil((cam.x + SW) / TS), y1 = Math.ceil((cam.y + SH) / TS);
+    var tx, ty, dx, dy, t;
+    var lights = [];
+
+    for (ty = y0; ty <= y1; ty++) {
+      for (tx = x0; tx <= x1; tx++) {
+        t = m.get(tx, ty);
+        dx = tx * TS - cam.x; dy = ty * TS - cam.y;
+        if (t === 'void') { ctx.drawImage(G.Tiles.get('voidwall'), dx, dy); continue; }
+        var drawType = t;
+        if (t === 'wall' && !isWalk(m.get(tx, ty + 1))) drawType = 'wallTop';
+        else if (t === 'table') {
+          var tUp = m.get(tx, ty - 1) === 'table', tDn = m.get(tx, ty + 1) === 'table';
+          drawType = tUp && tDn ? 'tableMid' : tUp ? 'tableBot' : tDn ? 'tableTop' : 'table';
+        } else if (t === 'gtable') {
+          var gUp = m.get(tx, ty - 1) === 'gtable', gDn = m.get(tx, ty + 1) === 'gtable';
+          drawType = gUp && gDn ? 'gtableMid' : gUp ? 'gtableBot' : gDn ? 'gtableTop' : 'gtable';
+        } else if (t === 'kidney') {
+          var kL = m.get(tx - 1, ty) === 'kidney', kR = m.get(tx + 1, ty) === 'kidney';
+          drawType = kL && kR ? 'kidneyM' : kL ? 'kidneyR' : kR ? 'kidneyL' : 'kidney';
+        } else if (t === 'welcome') {
+          drawType = m.get(tx - 1, ty) === 'welcome' ? 'welcomeR' : 'welcomeL';
+        }
+        ctx.drawImage(tileCanvas(drawType), dx, dy);
+        if (m.outdoor) continue;
+        if (isWalk(t)) {
+          var above = m.get(tx, ty - 1);
+          if (!isWalk(above) && above !== 'void') {
+            ctx.fillStyle = 'rgba(20,40,80,0.22)';
+            ctx.fillRect(dx, dy, TS, 3);
+            ctx.fillStyle = 'rgba(20,40,80,0.1)';
+            ctx.fillRect(dx, dy + 3, TS, 3);
+          }
+        } else if (isWalk(m.get(tx, ty + 1))) {
+          ctx.fillStyle = '#17171c';
+          ctx.fillRect(dx, dy + TS - 3, TS, 3);
+          // a wall that faces you in a hallway gets a string of lights
+          if (m.isHall) lights.push([tx, ty, dx, dy]);
+        }
+      }
+    }
+    if (mapId === 'basement') {
+      ctx.save();
+      ctx.translate(-cam.x, -cam.y);
+      G.drawCourtLines(ctx, TS);
+      ctx.restore();
+    }
+
+    // string lights: every bulb you find switches more of them on
+    var have = count('bulb'), total = G.World.BULB_TOTAL;
+    lights.forEach(function (l) {
+      ctx.fillStyle = '#20242a';
+      ctx.fillRect(l[2], l[3] + 2, TS, 1);
+      for (var i = 0; i < 2; i++) {
+        var hsh = (l[0] * 2 + i) * 7 + l[1] * 13;
+        var lit = (hsh % total) < have;
+        var col = A.BULB_COLORS[hsh % A.BULB_COLORS.length];
+        var bx = l[2] + 3 + i * 8, by = l[3] + 3;
+        if (lit) {
+          var tw = Math.sin(clock * 3 + hsh) > -0.6;
+          ctx.fillStyle = tw ? col : A.shade(col, 0.6);
+          ctx.fillRect(bx, by, 3, 4);
+          if (tw) { ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(bx, by, 1, 1); }
+        } else {
+          ctx.fillStyle = '#4a4f5a';
+          ctx.fillRect(bx, by, 3, 4);
+        }
+      }
+    });
+
+    if (m.isHall) {
+      signsFor(m).forEach(function (p) { ctx.drawImage(p.c, p.x - cam.x, p.y - cam.y); });
+    }
+
+    // Mount Cocoa and its Giant Door
+    if (m.volcano) {
+      ctx.drawImage(volcanoArt, m.volcano.x * TS - cam.x, m.volcano.y * TS - cam.y);
+      A.drawGiantDoor(ctx, m.gdoor.x * TS - cam.x, m.gdoor.y * TS - cam.y, doorOpenAmount(), clock);
+    }
+
+    // everybody, sorted so whoever is lower on screen is in front
+    var ents = [];
+    (G.World.ents[mapId] || []).forEach(function (e) { if (visible(e)) ents.push({ y: e.py, e: e }); });
+    ents.push({ y: player.y, player: true });
+    ents.sort(function (a, b) { return a.y - b.y; });
+
+    function shadow(cx, cy) {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(cx, cy, 6, 2.4, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ents.forEach(function (it) {
+      if (it.player) {
+        var px = Math.round(player.x - cam.x), py = Math.round(player.y - cam.y);
+        drawAuraGlow(px + 8, py + 4);
+        shadow(px + 8, py + 15.5);
+        var fs = playerFrames[player.dir];
+        ctx.drawImage(player.moving ? fs[1 + (Math.floor(player.anim) % 2)] : fs[0], px, py - 8);
+        return;
+      }
+      var e = it.e;
+      var x = Math.round(e.px - cam.x), y = Math.round(e.py - cam.y);
+      if (x < -32 || y < -48 || x > SW + 16 || y > SH + 32) return;
+      if (e.kind === 'bulb') {
+        var bob = Math.round(Math.sin(clock * 3 + e.x) * 2);
+        ctx.fillStyle = 'rgba(255,255,220,' + (0.22 + 0.12 * Math.sin(clock * 5 + e.y)) + ')';
+        ctx.beginPath(); ctx.arc(x + 8, y + 6 + bob, 9, 0, Math.PI * 2); ctx.fill();
+        A.drawBulb(ctx, x + 4, y + bob, e.color, true);
+        return;
+      }
+      if (e.kind === 'hidden') {
+        // hidden items are only a tiny sparkle that comes and goes
+        var tw = Math.sin(clock * 2.2 + e.x * 3 + e.y);
+        if (tw > 0.55) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x + 7, y + 5, 2, 6); ctx.fillRect(x + 5, y + 7, 6, 2);
+          ctx.fillStyle = '#ffe36a';
+          ctx.fillRect(x + 7, y + 7, 2, 2);
+        }
+        return;
+      }
+      var f = framesFor(e);
+      shadow(x + 8, y + 15.5);
+      if (e.kind === 'comet') {
+        var hop = Math.abs(Math.sin(clock * 2.4)) > 0.9 ? 2 : 0;
+        ctx.drawImage(f[Math.floor(clock * 2) % 2], x, y - 1 - hop);
+        return;
+      }
+      if (e.kind === 'cat') {
+        ctx.drawImage(f, x + 1, y + 3);
+        if (Math.sin(clock * 2 + e.x) > 0.8) text(ctx, '?', x + 8, y - 8, 8, '#ffe36a');
+        return;
+      }
+      var frame;
+      if (e.kind === 'skater') {
+        // gliding: one leg out, with a little lean
+        frame = f[e.dir][(Math.floor(clock * 2 + e.look) % 2) ? 1 : 0];
+        if (e.trick > 0) frame = f[['down', 'left', 'up', 'right'][Math.floor(e.trick * 12) % 4]][0];
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.fillRect(x + 8 - (e.axis === 'x' ? e.sign * 12 : 0), y + 15 - (e.axis === 'y' ? e.sign * 12 : 0), 3, 1);
+      } else {
+        frame = f[e.dir || 'down'][0];
+        // elves can not hold still
+        if (e.kind === 'elf' && Math.sin(clock * 3 + e.x * 2) > 0.92) y -= 2;
+      }
+      ctx.drawImage(frame, x, y - (frame.height - 16));
+      if (e.role === 'pickle' && !S.flags.pickle) {
+        ctx.drawImage(A.PICKLE, x + 1, y - frame.height + 8 + Math.round(Math.sin(clock * 4) * 1.5));
+      }
+    });
+
+    // cocoa and marshmallows flying out of the volcano
+    blobs.forEach(function (b) {
+      var bx = Math.round(b.x - cam.x), by = Math.round(b.y - cam.y);
+      if (b.mallow) { ctx.fillStyle = '#ffffff'; ctx.fillRect(bx, by, 4, 4); ctx.fillStyle = '#dcdcd6'; ctx.fillRect(bx, by + 3, 4, 1); }
+      else { ctx.fillStyle = '#7a4a26'; ctx.fillRect(bx, by, 3, 3); }
+    });
+
+    // it is snowing: outside, and in the frozen hallways too
+    if (m.outdoor || m.isHall) {
+      ctx.fillStyle = m.outdoor ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)';
+      var nfl = m.outdoor ? snow.length : 36;
+      for (var i = 0; i < nfl; i++) ctx.fillRect(Math.round(snow[i].x), Math.round(snow[i].y), snow[i].s, snow[i].s);
+    }
+
+    floats.forEach(function (f2) {
+      ctx.globalAlpha = Math.min(1, (1.6 - f2.t) * 2);
+      text(ctx, f2.text, Math.max(50, Math.min(SW - 50, f2.x - cam.x)), f2.y - cam.y - f2.t * 18, 8, f2.color);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function drawSparks() {
+    sparks.forEach(function (p) {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), 2, 2);
+    });
+  }
+
+  function drawBanner() {
+    if (!banner) return;
+    var w = Math.min(SW - 8, banner.text.length * 8 + 20);
+    var x = Math.round((SW - w) / 2);
+    ctx.globalAlpha = Math.min(1, banner.t * 2);
+    panel(ctx, x, 6, w, 18);
+    text(ctx, banner.text, SW / 2, 11, w >= SW - 8 ? 7 : 8, '#ffffff');
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- the AURA panel -----------------------------------------------------
+  function drawSidebar() {
+    var x = SW, w = SIDE_W;
+    ctx.fillStyle = '#10142a';
+    ctx.fillRect(x, 0, w, SH);
+    ctx.fillStyle = '#7fd4ff';
+    ctx.fillRect(x, 0, 2, SH);
+    if (!S) return;
+    var k = Math.max(0, Math.min(1, shownAura / MAX_AURA));
+    var full = S.aura >= MAX_AURA;
+
+    text(ctx, 'AURA', x + 24, 8, 8, full && Math.floor(clock * 4) % 2 ? '#ffffff' : '#ffe36a');
+    // the meter
+    var mx = x + 10, my = 22, mw = 28, mh = 150;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
+    ctx.fillStyle = '#060814'; ctx.fillRect(mx, my, mw, mh);
+    var fh = Math.round(mh * k);
+    for (var i = 0; i < fh; i++) {
+      var kk = i / mh;
+      var r = Math.round(90 + kk * 165), g = Math.round(200 - Math.abs(kk - 0.5) * 160), b = Math.round(255 - kk * 170);
+      if (full) { r = 255; g = 205 + Math.round(40 * Math.sin(clock * 6 + i * 0.2)); b = 70; }
+      ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      ctx.fillRect(mx, my + mh - 1 - i, mw, 1);
+    }
+    // shimmer and bubbles inside the meter
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fillRect(mx + 3, my + mh - fh, 3, fh);
+    for (var bI = 0; bI < 5; bI++) {
+      var by = (clock * 30 + bI * 37) % Math.max(1, fh);
+      if (fh > 6) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(mx + 8 + (bI * 5) % 16, my + mh - by, 2, 2); }
+    }
+    // tick marks
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    for (var q = 1; q < 4; q++) ctx.fillRect(mx, my + mh - Math.round(mh * q / 4), 6, 1);
+    text(ctx, full ? 'MAX!' : Math.floor(k * 100) + '%', x + 24, my + mh + 6, 8, full ? '#ffe36a' : '#ffffff');
+
+    // what you have collected
+    var ix = x + 48, iy = 24;
+    A.drawBulb(ctx, ix + 1, iy, '#ffd84a', true);
+    text(ctx, count('bulb') + '/' + G.World.BULB_TOTAL, ix + 14, iy + 2, 8, '#ffffff', 'left');
+    iy += 20;
+    ctx.drawImage(A.cat(1), 0, 0, 14, 12, ix - 2, iy, 14, 12);
+    text(ctx, count('cat') + '/' + G.World.CAT_TOTAL, ix + 14, iy + 2, 8, '#ffffff', 'left');
+    iy += 20;
+    ctx.drawImage(A.MITTEN, ix, iy);
+    text(ctx, 'x' + S.power, ix + 14, iy + 2, 8, '#ffffff', 'left');
+    iy += 20;
+    ctx.drawImage(A.MUG, ix, iy + 1);
+    text(ctx, 'x' + S.warmth, ix + 14, iy + 2, 8, '#ffffff', 'left');
+    iy += 20;
+    if (S.flags.pickle) {
+      ctx.drawImage(A.PICKLE, ix - 2, iy + 2);
+      text(ctx, 'GOT', ix + 16, iy + 2, 8, '#7be36a', 'left');
+    } else {
+      ctx.globalAlpha = 0.3;
+      ctx.drawImage(A.PICKLE, ix - 2, iy + 2);
+      ctx.globalAlpha = 1;
+      text(ctx, '???', ix + 16, iy + 2, 8, '#6a7090', 'left');
+    }
+
+    // the next thing to do
+    ctx.fillStyle = '#7fd4ff';
+    ctx.fillRect(x + 6, 194, w - 10, 1);
+    var goal = wrap(openTasks()[0].short, 12);
+    goal.slice(0, 4).forEach(function (l, li) {
+      text(ctx, l, x + 8, 199 + li * 10, 8, full ? '#ffe36a' : '#ffffff', 'left');
+    });
+  }
+
+  // ---- title, character picker, ending ------------------------------------
+  function drawSnowAll() {
+    ctx.fillStyle = '#ffffff';
+    snow.forEach(function (f) { ctx.fillRect(Math.round(f.x * (SW + SIDE_W) / SW), Math.round(f.y), f.s, f.s); });
+  }
+  function drawNight() {
+    var W = SW + SIDE_W;
+    for (var y = 0; y < SH; y += 4) {
+      var k = y / SH;
+      ctx.fillStyle = 'rgb(' + Math.round(14 + k * 40) + ',' + Math.round(18 + k * 50) + ',' + Math.round(52 + k * 90) + ')';
+      ctx.fillRect(0, y, W, 4);
+    }
+    // snowy hills and the school
+    ctx.fillStyle = '#dbe9f5';
+    ctx.beginPath(); ctx.ellipse(90, 262, 200, 60, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f4f9fd';
+    ctx.beginPath(); ctx.ellipse(340, 268, 220, 62, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  function bigTitle(s, y, px, glow) {
+    var W = SW + SIDE_W;
+    ctx.font = font(px);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = glow;
+    for (var o = 0; o < 8; o++) ctx.fillText(s, W / 2 + Math.cos(o * 0.785) * 3, y + Math.sin(o * 0.785) * 3);
+    ctx.fillStyle = '#10142a';
+    ctx.fillText(s, W / 2 + 2, y + 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(s, W / 2, y);
+    ctx.textAlign = 'left';
+  }
+
+  function updateTitle() {
+    var has = !!loadSave();
+    if (has) {
+      if (G.Input.consumeDir('up') || G.Input.consumeDir('down')) { titleSel = 1 - titleSel; G.Audio.sfx('blip'); }
+    } else titleSel = 0;
+    if (G.Input.consumeAction()) {
+      G.Audio.unlock();
+      G.Audio.sfx('good');
+      if (has && titleSel === 0) startGame(loadSave());
+      else { state = 'chars'; charSel = 0; G.Input.clearEdges(); }
+    }
+  }
+  function drawTitle() {
+    var W = SW + SIDE_W;
+    drawNight();
+    var pulse = 0.5 + 0.5 * Math.sin(clock * 3);
+    bigTitle('ASHLAND', 34, 24, 'rgba(127,212,255,' + (0.35 + pulse * 0.3) + ')');
+    bigTitle('AURA FARMING', 70, 24, 'rgba(215,123,255,' + (0.35 + pulse * 0.3) + ')');
+    var cm = A.comet()[Math.floor(clock * 2) % 2];
+    ctx.drawImage(cm, 0, 0, 16, 16, W / 2 - 24, 112, 48, 48);
+    var has = !!loadSave();
+    var opts = has ? ['KEEP PLAYING', 'NEW GAME'] : ['PRESS GO TO START'];
+    opts.forEach(function (o, i) {
+      var on = i === titleSel;
+      if (!has && Math.floor(clock * 2.5) % 2) return;
+      text(ctx, (has && on ? '> ' : '') + o, W / 2, 178 + i * 16, 8, on ? '#ffe36a' : '#aab4d8');
+    });
+    text(ctx, 'ARROWS OR WASD: MOVE   SPACE: GO   SHIFT: RUN', W / 2, 222, 7, '#cfe0f5');
+    drawSnowAll();
+  }
+
+  function updateChars() {
+    if (G.Input.consumeDir('left')) { charSel = (charSel + CHARS.length - 1) % CHARS.length; G.Audio.sfx('blip'); }
+    if (G.Input.consumeDir('right')) { charSel = (charSel + 1) % CHARS.length; G.Audio.sfx('blip'); }
+    if (G.Input.consumeAction()) {
+      G.Audio.sfx('good');
+      var s = newSave();
+      s.chr = charSel;
+      startGame(s);
+      save();
+    }
+  }
+  function drawChars() {
+    var W = SW + SIDE_W;
+    drawNight();
+    text(ctx, 'PICK YOUR AURA FARMER', W / 2, 30, 12, '#ffe36a');
+    var gap = 46, x0 = W / 2 - (CHARS.length - 1) * gap / 2;
+    charFrames.forEach(function (f, i) {
+      var on = i === charSel;
+      var cx = x0 + i * gap;
+      var fr = on ? f.down[1 + Math.floor(clock * 6) % 2] : f.down[0];
+      var sc = on ? 3 : 2;
+      if (on) {
+        ctx.fillStyle = 'rgba(190,120,255,' + (0.3 + 0.15 * Math.sin(clock * 6)) + ')';
+        ctx.beginPath(); ctx.ellipse(cx, 126, 22, 44, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.drawImage(fr, 0, 0, 16, fr.height, Math.round(cx - 8 * sc), 160 - fr.height * sc, 16 * sc, fr.height * sc);
+    });
+    text(ctx, '< LEFT / RIGHT >', W / 2, 180, 8, '#ffffff');
+    if (Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO PICK', W / 2, 200, 8, '#7fd4ff');
+    drawSnowAll();
+  }
+
+  function drawEnding() {
+    var W = SW + SIDE_W;
+    drawNight();
+    var pulse = 0.5 + 0.5 * Math.sin(clock * 5);
+    bigTitle('MAXIMUM', 20, 24, 'rgba(255,215,80,' + (0.4 + pulse * 0.4) + ')');
+    bigTitle('AURA!', 54, 32, 'rgba(255,120,210,' + (0.4 + pulse * 0.4) + ')');
+    // the aura farmer, glowing like the sun
+    var cx = W / 2, cy = 150;
+    for (var i = 0; i < 12; i++) {
+      var a = clock * 1.5 + i * Math.PI / 6;
+      ctx.fillStyle = 'rgba(255,215,80,' + (0.3 + 0.12 * Math.sin(clock * 4 + i)) + ')';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 10);
+      ctx.lineTo(cx + Math.cos(a) * 90, cy - 10 + Math.sin(a) * 90);
+      ctx.lineTo(cx + Math.cos(a + 0.18) * 90, cy - 10 + Math.sin(a + 0.18) * 90);
+      ctx.closePath(); ctx.fill();
+    }
+    var f = playerFrames.down[1 + Math.floor(clock * 6) % 2];
+    var hop = Math.abs(Math.sin(clock * 5)) * 8;
+    ctx.drawImage(f, 0, 0, 16, f.height, cx - 24, cy + 24 - f.height * 3 - hop, 48, f.height * 3);
+    text(ctx, 'OFFICIAL AURA FARMER OF ASHLAND ELEMENTARY', W / 2, 186, 8, '#ffffff');
+    text(ctx, 'CATS ' + count('cat') + '/6   BULBS ' + count('bulb') + '/12   HIDDEN ' + count('hidden') + '/6', W / 2, 202, 8, '#7fd4ff');
+    if (endT > 2.5 && Math.floor(clock * 2.5) % 2) text(ctx, 'PRESS GO TO KEEP EXPLORING', W / 2, 222, 8, '#ffe36a');
+    ctx.save();
+    ctx.scale(W / SW, 1);
+    drawSparks();
+    ctx.restore();
+    drawSnowAll();
+  }
+
+  function draw() {
+    if (state === 'title') return drawTitle();
+    if (state === 'chars') return drawChars();
+    if (state === 'ending') return drawEnding();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, SW, SH);
+    ctx.clip();
+    if (state === 'game' && game) {
+      game.draw(ctx);
+    } else {
+      drawWorld();
+      drawSparks();
+      drawBanner();
+      if (dlg) drawDialogue();
+      if (transition) {
+        var a = transition.phase === 'out' ? transition.t : 1 - transition.t;
+        ctx.fillStyle = 'rgba(235,245,255,' + Math.max(0, Math.min(1, a)) + ')';
+        ctx.fillRect(0, 0, SW, SH);
+      }
+    }
+    ctx.restore();
+    drawSidebar();
+  }
+
+  // ---- hooks for testing from the console ---------------------------------
+  G.Game = {
+    step: step,
+    start: function (s) { startGame(s || newSave()); },
+    info: function () {
+      return { state: state, map: mapId, x: player.x, y: player.y, aura: S && S.aura, dlg: dlg && dlg.pages[dlg.i].join(' '), game: game && game.phase, S: S };
+    },
+    teleport: function (id, tx, ty) { mapId = id; player.x = tx * TS; player.y = ty * TS; lastTrigger = null; transition = null; },
+    talkTo: function (id) { var e = G.World.find(id); if (e) talk(e); return !!e; },
+    give: function (n) { addAura(n, 'TEST'); },
+    game: function () { return game; },
+    save: function () { return S; }
+  };
+
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
