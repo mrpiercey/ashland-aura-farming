@@ -347,7 +347,7 @@ var G = window.G = window.G || {};
 
   function movePlayer(dt) {
     var held = G.Input.held;
-    var speed = (held.run ? 76 : 46) * dt;
+    var speed = (held.run ? 150 : 92) * dt;   // the player: full speed
     var dx = 0, dy = 0;
     if (held.left) { dx = -1; player.dir = 'left'; }
     else if (held.right) { dx = 1; player.dir = 'right'; }
@@ -357,7 +357,7 @@ var G = window.G = window.G || {};
     else if (autoWalk) { updateAutoWalk(dt); return; }
     player.moving = !!(dx || dy);
     if (!player.moving) { player.anim = 0; return; }
-    player.anim += dt * (held.run ? 8 : 5);
+    player.anim += dt * (held.run ? 11 : 7);
     if (dx && dy) { dx *= 0.72; dy *= 0.72; }
 
     if (dx) {
@@ -1155,7 +1155,7 @@ var G = window.G = window.G || {};
   }
 
   function updateAutoWalk(dt) {
-    var speed = (G.Input.held.run ? 76 : 46) * dt;
+    var speed = (G.Input.held.run ? 150 : 92) * dt;
     var wp = autoWalk.path[autoWalk.i];
     var gx = wp[0] * TS, gy = wp[1] * TS - 3;   // feet centered on the tile
     var moved = false;
@@ -1172,7 +1172,7 @@ var G = window.G = window.G || {};
       else { player.y += sy; moved = true; }
     }
     player.moving = moved;
-    if (moved) player.anim += dt * (G.Input.held.run ? 8 : 5);
+    if (moved) player.anim += dt * (G.Input.held.run ? 11 : 7);
     else if (!autoWalk) { player.anim = 0; return; }
     if (autoWalk && Math.abs(gx - player.x) <= 0.5 && Math.abs(gy - player.y) <= 0.5) {
       player.x = gx; player.y = gy;
